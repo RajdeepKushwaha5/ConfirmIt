@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courier simulator · ConfirmIt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="logo"><span class="mark">✓</span><span>Confirm<b>It</b></span> <span class="muted">· courier simulator</span></div>
+  <nav><a href="/">Store</a><a class="on" href="/courier">Courier</a><a href="/dashboard">Dashboard</a></nav>
+</header>
+<main>
+  <h1>Courier simulator</h1>
+  <p class="sub">Stands in for a courier's tracking webhook (Shiprocket, Delhivery …). Real couriers call the signed
+    <code>/webhooks/courier</code> endpoint with the same events.</p>
+  <div class="grid two">
+    <section class="card">
+      <h2>Send an event</h2>
+      <label for="order">Order</label>
+      <select id="order"></select>
+      <div class="row" style="margin-top:14px">
+        <button data-event="shipped">Shipped</button>
+        <button data-event="out_for_delivery">Out for delivery</button>
+        <button data-event="delivered">Delivered</button>
+      </div>
+      <label for="reason" style="margin-top:18px">Failed attempt (NDR) reason</label>
+      <div class="row">
+        <select id="reason" style="flex:1">
+          <option>customer not available</option><option>address not found</option>
+          <option>customer refused delivery</option><option>door locked</option><option>customer asked to reschedule</option>
+        </select>
+        <button class="bad" data-event="ndr">Failed attempt</button>
+      </div>
+      <div class="result" id="result"></div>
+    </section>
+    <section class="card">
+      <h2>What happens next</h2>
+      <ul class="timeline">
+        <li><b>Shipped / Out for delivery</b><div class="muted">Stage moves; buyer gets <code>order_update_v1</code>.</div></li>
+        <li><b>Failed attempt</b><div class="muted">Stage → delivery_failed; Kipps Campaign B sends <code>ndr_rescue_v1</code> with
+          [Choose new date] [Fix address] [I didn't get a call]. 2nd failure alerts the seller.</div></li>
+        <li><b>3rd failed attempt</b><div class="muted">Returned to origin (RTO). Logged with the reason.</div></li>
+      </ul>
+    </section>
+  </div>
+</main>
+<script type="module">
+import { api, esc, pill } from "/static/app.js";
+
+const select = document.getElementById("order");
+const box = document.getElementById("result");
+
+async function loadOrders() {
+  const keep = select.value;
+  const orders = await api("/api/orders");
+  select.innerHTML = orders.length
+    ? orders.map((o) => `<option value="${esc(o.order_id)}">${esc(o.order_id)} · ${esc(o.first_name)} · ${esc(o.stage.replaceAll("_", " "))}</option>`).join("")
+    : `<option value="">No orders yet: place one in the store</option>`;
+  if (keep) select.value = keep;
+}
+
+document.querySelectorAll("button[data-event]").forEach((button) => button.addEventListener("click", async () => {
+  if (!select.value) return;
+  const body = { order_id: select.value, event: button.dataset.event };
+  if (body.event === "ndr") body.reason = document.getElementById("reason").value;
+  try {
+    const out = await api("/api/sim/courier", { method: "POST", body });
+    box.className = "result";
+    box.innerHTML = `${esc(out.order_id)} is now ${pill(out.stage, out.stage.replaceAll("_", " "))}`;
+  } catch (error) {
+    box.className = "result err";
+    box.textContent = error.message;
+  }
+  box.style.display = "block";
+  loadOrders();
+}));
+
+loadOrders();
+</script>
+</body>
+</html>

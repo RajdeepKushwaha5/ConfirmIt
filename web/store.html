@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desi Threads · demo store (ConfirmIt)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="logo"><span class="mark" style="background:linear-gradient(135deg,#ff6b35,#f7931e)">D</span><span>Desi <b>Threads</b></span> <span class="muted">· demo store, protected by ConfirmIt</span></div>
+  <nav><a class="on" href="/">Store</a><a href="/courier">Courier</a><a href="/dashboard">Dashboard</a></nav>
+</header>
+<main>
+  <h1>Checkout</h1>
+  <p class="sub">A small online seller. Cash on delivery is offered, and ConfirmIt checks every COD order on WhatsApp before it ships.</p>
+  <div class="grid two">
+    <section class="card">
+      <h2>Your bag</h2>
+      <div class="grid" id="products">
+        <div class="product on" data-items="1 x Cotton Kurta (M)" data-amount="799">
+          <div class="pic">KU</div><div><b>Cotton Kurta</b><div class="muted">Size M · indigo block print</div></div>
+          <div class="price">₹799</div>
+        </div>
+        <div class="product" data-items="2 x Silk Saree" data-amount="2398">
+          <div class="pic">SA</div><div><b>Silk Saree × 2</b><div class="muted">Banarasi weave</div></div>
+          <div class="price">₹2,398</div>
+        </div>
+        <div class="product" data-items="1 x Smartwatch Pro" data-amount="6499">
+          <div class="pic">SW</div><div><b>Smartwatch Pro</b><div class="muted">High-value item</div></div>
+          <div class="price">₹6,499</div>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:14px">Try pincode <code>845401</code> or a short address like <code>near temple</code> to see the risk score change.</p>
+    </section>
+    <section class="card">
+      <h2>Delivery details</h2>
+      <form id="checkout" autocomplete="off">
+        <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
+          <div><label for="first_name">First name</label><input id="first_name" required maxlength="80" value="Priya"></div>
+          <div><label for="phone">WhatsApp number</label><input id="phone" required inputmode="tel" placeholder="98765 43210"></div>
+        </div>
+        <label for="address">Address (house no., street, area, city)</label>
+        <input id="address" required maxlength="400" value="Flat 12B, Green Park Society, Sector 21, Noida">
+        <div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:10px">
+          <div><label for="pincode">Pincode</label><input id="pincode" required pattern="\d{6}" value="201301"></div>
+          <div><label for="language">Updates in</label>
+            <select id="language"><option value="en">English</option><option value="hi">हिंदी</option></select></div>
+          <div><label for="payment">Payment</label>
+            <select id="payment"><option value="cod">Cash on delivery</option><option value="prepaid">Prepaid</option></select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="consent">
+          <span>Send me order updates and confirmation calls on WhatsApp/phone (ConfirmIt). Automated messages; reply STOP any time.</span></label>
+        <div class="row" style="margin-top:16px"><button type="submit" id="place">Place order</button>
+          <span class="muted" id="total"></span></div>
+      </form>
+      <div class="result" id="result"></div>
+    </section>
+  </div>
+</main>
+<script type="module">
+import { api, esc, pill, rupees } from "/static/app.js";
+
+const products = [...document.querySelectorAll(".product")];
+let chosen = products[0];
+const total = document.getElementById("total");
+const showTotal = () => { total.textContent = "Total " + rupees(chosen.dataset.amount); };
+products.forEach((p) => p.addEventListener("click", () => {
+  products.forEach((q) => q.classList.remove("on")); p.classList.add("on"); chosen = p; showTotal();
+}));
+showTotal();
+
+function describe(order, body) {
+  const reasons = order.risk_reasons.length
+    ? order.risk_reasons.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>no risk signals</li>";
+  const next = body.payment !== "cod" ? "Prepaid: no confirmation needed."
+    : body.consent ? "A WhatsApp confirmation is on its way."
+    : "No consent given: no WhatsApp messages will be sent.";
+  return `<b>Order ${esc(order.order_id)} placed.</b> ${pill(order.stage, order.stage.replaceAll("_", " "))}
+    <div style="margin-top:8px">Risk ${esc(order.risk_score)} ${pill(order.risk_band, order.risk_band)}</div>
+    <ul class="muted" style="margin:6px 0 0 18px;padding:0">${reasons}</ul>
+    <div class="muted" style="margin-top:8px">${esc(next)}</div>`;
+}
+
+document.getElementById("checkout").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = document.getElementById("place");
+  const box = document.getElementById("result");
+  button.disabled = true;
+  const pin = document.getElementById("pincode").value.trim();
+  const body = {
+    first_name: document.getElementById("first_name").value.trim(),
+    phone: document.getElementById("phone").value.trim(),
+    address: `${document.getElementById("address").value.trim()} ${pin}`,
+    pincode: pin,
+    items_summary: chosen.dataset.items,
+    amount: Number(chosen.dataset.amount),
+    language: document.getElementById("language").value,
+    payment: document.getElementById("payment").value,
+    consent: document.getElementById("consent").checked,
+  };
+  try {
+    const order = await api("/api/store/orders", { method: "POST", body });
+    box.className = "result";
+    box.innerHTML = describe(order, body);
+  } catch (error) {
+    box.className = "result err";
+    box.textContent = "Could not place the order: " + error.message;
+  }
+  box.style.display = "block";
+  button.disabled = false;
+});
+</script>
+</body>
+</html>

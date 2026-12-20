@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seller dashboard · ConfirmIt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="logo"><span class="mark">✓</span><span>Confirm<b>It</b></span></div>
+  <nav><a href="/">Store</a><a href="/courier">Courier</a><a class="on" href="/dashboard">Dashboard</a></nav>
+</header>
+<main>
+  <div class="row" style="justify-content:space-between;align-items:flex-end;margin-bottom:18px">
+    <div><h1>COD orders, live</h1>
+      <p class="sub" style="margin:0">Every order is a Kipps Contact. ConfirmIt confirms it before shipping and rescues it if delivery fails.</p></div>
+    <div class="row"><span class="pill plain" id="mode">Kipps: …</span><button class="ghost" id="reset">Reset demo</button></div>
+  </div>
+
+  <section class="bento">
+    <div class="card hero span-2">
+      <div class="kicker">RTO loss prevented · estimated</div>
+      <div class="big" id="hero">₹0</div>
+      <div class="glass" id="heroNote">No orders yet. Place one in the store to start the pipeline.</div>
+    </div>
+
+    <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;min-height:380px">
+      <div><div class="eyebrow">Buyer confirmation rate</div>
+        <div class="stat grad" id="rate" style="margin-top:8px">0%</div>
+        <div class="muted" id="rateNote" style="margin-top:6px">of COD buyers we asked</div></div>
+      <div><div class="eyebrow">Cancelled before shipping</div>
+        <div class="stat" id="cancelled" style="font-size:44px;margin:8px 0 10px">0</div>
+        <span class="chip">never shipped, never returned</span></div>
+    </div>
+
+    <div class="card light" style="min-height:380px;display:flex;flex-direction:column">
+      <span class="tag-dark" style="align-self:flex-start">Escalation ladder</span>
+      <ul class="ladder">
+        <li><span class="n">1</span>WhatsApp confirmation<span class="c" id="l1">0</span></li>
+        <li><span class="n">2</span>Reminder if no reply<span class="c muted">auto</span></li>
+        <li><span class="n">3</span>Hindi voice call (high risk)<span class="c muted">auto</span></li>
+        <li><span class="n">4</span>On hold + seller alert<span class="c" id="l4">0</span></li>
+        <li><span class="n">5</span>Handed to a person<span class="c" id="l5">0</span></li>
+      </ul>
+      <div class="muted" style="margin-top:auto;padding-top:16px;border-top:1px solid rgba(0,0,0,.1);font-size:13px">
+        Each step runs only if the previous one got no answer. A person sees the AI's summary, not a blank chat.</div>
+    </div>
+
+    <div class="card span-2">
+      <div class="row" style="justify-content:space-between;margin-bottom:16px">
+        <h2 style="margin:0">Pipeline</h2><span class="muted" id="pipeTotal">0 orders</span></div>
+      <div class="bars" id="pipeline"></div>
+    </div>
+
+    <div class="card orange" style="display:flex;flex-direction:column;justify-content:space-between;min-height:300px">
+      <div><div class="eyebrow">Failed deliveries rescued</div>
+        <div class="stat" id="rescued" style="margin-top:8px">0 / 0</div></div>
+      <div style="font-weight:600">
+        <div>Rescue = the buyer picked a new date or fixed the address on WhatsApp, then got the parcel.</div>
+        <div style="margin-top:10px">Returned to origin: <b id="returned">0</b></div></div>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow">Risk heat</div>
+      <div style="font-family:var(--font-display);font-weight:700;font-size:24px;margin-top:6px">Last 35 orders</div>
+      <div class="muted" id="heatNote">Oldest top-left, newest bottom-right.</div>
+      <div class="heat" id="heat"></div>
+      <div class="legend"><span style="--c:var(--lime)">low</span><span style="--c:var(--amber)">medium</span><span style="--c:var(--red)">high</span></div>
+    </div>
+
+    <div class="card span-4">
+      <h2>Orders</h2>
+      <div class="scroll"><table><thead><tr><th>Order</th><th>Buyer</th><th>Amount</th><th>Risk</th><th>Stage</th></tr></thead>
+        <tbody id="orders"></tbody></table></div>
+    </div>
+
+    <div class="card span-2" id="detail" style="grid-row:span 2"><h2>Order detail</h2><p class="muted">Select an order to see why it scored its risk, every stage change and every call to Kipps.</p></div>
+
+    <div class="card span-2"><h2>Seller alerts</h2><ul class="timeline scroll" id="alerts"></ul></div>
+    <div class="card span-2"><h2>Calls to Kipps</h2><div class="muted" id="kmode" style="margin-bottom:10px"></div><ul class="timeline scroll" id="kipps"></ul></div>
+  </section>
+</main>
+<script type="module">
+import { api, esc, pill, rupees, STAGE_LABEL } from "/static/app.js";
+
+const PIPE = [
+  ["awaiting_confirmation", "var(--amber)"], ["confirmed", "var(--lime)"], ["on_hold", "var(--red)"],
+  ["cancelled", "var(--red)"], ["shipped", "var(--sky)"], ["out_for_delivery", "var(--sky)"],
+  ["delivery_failed", "var(--amber)"], ["rescue_scheduled", "var(--lime)"], ["delivered", "var(--lime)"],
+  ["returned", "var(--red)"], ["needs_human", "var(--red)"],
+];
+const ALWAYS_SHOWN = ["awaiting_confirmation", "confirmed", "delivered"];
+const SIM = [["confirm", "Tap: Confirm"], ["cancel", "Tap: Cancel"], ["new_date", "Pick new date"], ["no_call", "I didn't get a call"]];
+let selected = null;
+let lastSim = "";
+
+function setText(id, value) { document.getElementById(id).textContent = value; }
+function plural(n, one, many) { return n === 1 ? one : many; }
+
+function renderMetrics(m) {
+  const saved = m.cancelled_before_ship + m.rescued_delivered;
+  setText("hero", rupees(m.rto_prevented_rupees));
+  setText("heroNote", m.orders
+    ? `${saved} COD ${plural(saved, "parcel", "parcels")} never made the costly round trip: ${m.cancelled_before_ship} cancelled before shipping, ${m.rescued_delivered} failed ${plural(m.rescued_delivered, "delivery", "deliveries")} rescued. ${rupees(m.rto_cost_rupees)} per return avoided.`
+    : "No orders yet. Place one in the store to start the pipeline.");
+  setText("rate", `${Math.round(m.confirmation_rate * 100)}%`);
+  setText("rateNote", `${m.confirmed_by_customer} of ${m.confirm_requests} COD buyers confirmed on WhatsApp or the call`);
+  setText("cancelled", m.cancelled_before_ship);
+  setText("l1", m.confirm_requests); setText("l4", m.on_hold); setText("l5", m.by_stage.needs_human || 0);
+  setText("rescued", `${m.rescued_delivered} / ${m.failed_deliveries}`);
+  setText("returned", m.returned);
+  setText("pipeTotal", `${m.orders} ${plural(m.orders, "order", "orders")}`);
+  const max = Math.max(1, ...PIPE.map(([s]) => m.by_stage[s] || 0));
+  document.getElementById("pipeline").innerHTML = PIPE
+    .filter(([s]) => (m.by_stage[s] || 0) > 0 || ALWAYS_SHOWN.includes(s))
+    .map(([s, color]) => {
+      const n = m.by_stage[s] || 0;
+      return `<div class="bar"><div class="top"><span>${esc(STAGE_LABEL[s])}</span><span>${n}</span></div>
+        <div class="track"><div class="fill" style="width:${(n / max) * 100}%;background:${color}"></div></div></div>`;
+    }).join("");
+}
+
+function renderHeat(orders) {
+  const last = orders.slice(0, 35).reverse();
+  document.getElementById("heat").innerHTML = Array.from({ length: 35 }, (_, i) => last[i]).map((o) => o
+    ? `<div class="${esc(o.risk_band)}" title="${esc(o.order_id)}: ${esc(o.risk_band)} risk (${esc(o.risk_score)})"></div>`
+    : "<div></div>").join("");
+  const high = orders.filter((o) => o.risk_band === "high").length;
+  setText("heatNote", orders.length ? `${high} of ${orders.length} orders scored high risk.` : "Oldest top-left, newest bottom-right.");
+}
+
+function renderOrders(orders) {
+  document.getElementById("orders").innerHTML = orders.length ? orders.map((o) => `
+    <tr class="click${o.order_id === selected ? " sel" : ""}" data-id="${esc(o.order_id)}">
+    <td><b>${esc(o.order_id)}</b><div class="muted">${esc(o.items)}</div></td>
+    <td>${esc(o.first_name)}<div class="muted">${esc(o.phone)} · ${o.language === "hi" ? "हिंदी" : "EN"}</div></td>
+    <td>${rupees(o.amount)}<div class="muted">${esc(o.payment.toUpperCase())}</div></td>
+    <td>${pill(o.risk_band, `${o.risk_band} ${o.risk_score}`)}</td>
+    <td>${pill(o.stage, STAGE_LABEL[o.stage] || o.stage)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">No orders yet. Place one in the <a href="/">store</a>.</td></tr>`;
+  document.querySelectorAll("tr.click").forEach((row) => row.addEventListener("click", () => {
+    if (selected !== row.dataset.id) lastSim = "";
+    selected = row.dataset.id;
+    loadDetail();
+    refresh();
+  }));
+}
+
+async function simulate(action) {
+  const body = { order_id: selected, action };
+  if (action === "new_date") body.date = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  if (action === "cancel") body.reason = "ordered by mistake";
+  const out = await api("/api/sim/customer", { method: "POST", body });
+  lastSim = (out.ok ? "Bot replies: " : "Refused: ") + out.reply;
+  document.getElementById("simout").textContent = lastSim;
+  refresh();
+}
+
+async function loadDetail() {
+  if (!selected) return;
+  const d = await api(`/api/orders/${encodeURIComponent(selected)}`);
+  const tags = d.tags.map((t) => pill("plain", t)).join(" ");
+  const audit = d.audit.map((a) => `<li><b>${esc(STAGE_LABEL[a.to] || a.to)}</b> <span class="muted">by ${esc(a.actor)} · ${esc(a.at.slice(11, 19))} UTC</span><div class="muted">${esc(a.cause)}</div></li>`).join("");
+  const jobState = (s) => (s === "done" ? "delivered" : s === "failed" ? "cancelled" : "awaiting_confirmation");
+  const jobs = d.jobs.map((j) => `<li><code>${esc(j.kind)}</code> ${pill(jobState(j.status), j.status)}${j.last_error ? `<div class="muted">${esc(j.last_error)}</div>` : ""}</li>`).join("");
+  document.getElementById("detail").innerHTML = `
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(d.order_id)}</h2>${pill(d.stage, STAGE_LABEL[d.stage] || d.stage)}</div>
+    <div class="muted" style="margin-top:6px">${esc(d.first_name)} · ${esc(d.phone)} · ${rupees(d.amount)} ${esc(d.payment.toUpperCase())} · consent ${d.consent ? "yes" : "no"}</div>
+    <div class="row" style="margin:12px 0">${tags}</div>
+    <div><b>Why risk ${esc(d.risk_score)}:</b> <span class="muted">${esc(d.risk_reasons.join("; ") || "no signals")}</span></div>
+    ${d.handoff_summary ? `<div class="banner" style="margin-top:12px"><b>Handoff summary:</b> ${esc(d.handoff_summary)}</div>` : ""}
+    <div class="banner" style="margin-top:12px">Demo only: simulate the buyer's WhatsApp tap.
+      <div class="row" style="margin-top:8px">${SIM.map(([a, l]) => `<button class="ghost" data-act="${a}">${esc(l)}</button>`).join("")}</div>
+      <div id="simout" style="margin-top:8px">${esc(lastSim)}</div></div>
+    <div class="grid two" style="margin-top:8px"><div><h2>Timeline</h2><ul class="timeline">${audit}</ul></div>
+      <div><h2>Jobs (outbox)</h2><ul class="timeline">${jobs}</ul></div></div>`;
+  document.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => simulate(b.dataset.act)));
+}
+
+async function refresh() {
+  try {
+    const [dash, orders] = await Promise.all([api("/api/dashboard"), api("/api/orders")]);
+    renderMetrics(dash.metrics);
+    renderHeat(orders);
+    renderOrders(orders);
+    const live = dash.kipps_mode.startsWith("live");
+    setText("mode", `Kipps: ${dash.kipps_mode}`);
+    setText("kmode", live ? "Live: requests go to backend.kipps.ai." : "Demo mode: the last calls that would go to Kipps.");
+    document.getElementById("alerts").innerHTML = dash.alerts.length ? dash.alerts.map((a) =>
+      `<li><b>${esc(a.order_id)}</b> ${esc(a.message)}<div class="muted">${esc(a.at.slice(11, 19))} UTC</div></li>`).join("")
+      : `<li class="muted">No alerts.</li>`;
+    document.getElementById("kipps").innerHTML = dash.kipps_recorded.length ? dash.kipps_recorded.slice().reverse().map((k) =>
+      `<li><code>${esc(k.call)}</code><div class="muted">${esc(JSON.stringify(k.payload).slice(0, 160))}</div></li>`).join("")
+      : `<li class="muted">${live ? "Calls go straight to Kipps; open an order to see its jobs." : "Nothing yet."}</li>`;
+  } catch (error) {
+    setText("mode", "Cannot reach the backend: " + error.message);
+  }
+}
+
+document.getElementById("reset").addEventListener("click", async () => {
+  if (!confirm("Delete all demo orders?")) return;
+  await api("/api/demo/reset", { method: "POST" });
+  selected = null;
+  lastSim = "";
+  document.getElementById("detail").innerHTML = `<h2>Order detail</h2><p class="muted">Select an order.</p>`;
+  refresh();
+});
+
+refresh();
+setInterval(() => { refresh(); if (selected) loadDetail(); }, 4000);
+</script>
+</body>
+</html>
