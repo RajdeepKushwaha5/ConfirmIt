@@ -1,0 +1,124 @@
+"""Read-only views for the seller dashboard, plus a demo reset. Phones are always masked."""
+
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_session, get_settings_dep
+from app.config import Settings
+from app.core.phone import mask
+from app.integrations.kipps import RecordingKipps
+from app.models import AuditEvent, InboundEvent, Job, Order
+from app.services import state
+from app.services.actions import ActionError, apply_action
+from app.services.metrics import compute
+
+router = APIRouter(prefix="/api")
+
+SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
+LIST_LIMIT = 100
+
+
+def order_view(order: Order) -> dict[str, object]:
+    return {
+        "order_id": order.order_id, "phone": mask(order.phone), "first_name": order.first_name,
+        "items": order.items_summary, "amount": order.amount, "payment": order.payment,
+        "language": order.language, "stage": order.stage, "risk_score": order.risk_score,
+        "risk_band": order.risk_band, "risk_reasons": order.risk_reasons, "tags": order.tags,
+        "ndr_attempt": order.ndr_attempt, "ndr_reason": order.ndr_reason,
+        "redelivery_date": order.redelivery_date, "handoff_summary": order.handoff_summary,
+        "consent": order.consent_at is not None, "created_at": order.created_at.isoformat(),
+        "stage_updated_at": order.stage_updated_at.isoformat(),
+    }
+
+
+@router.get("/dashboard")
+def dashboard(request: Request, session: SessionDep, settings: SettingsDep) -> dict[str, object]:
+    alerts = session.execute(
+        select(Job, Order.order_id).join(Order, Job.order_pk == Order.id)
+        .where(Job.kind == state.NOTIFY_SELLER).order_by(Job.id.desc()).limit(20)
+    ).all()
+    kipps = request.app.state.kipps
+    return {
+        "metrics": compute(session, settings.rto_cost_rupees).as_dict(),
+        "alerts": [{"order_id": oid, "message": job.payload.get("message"), "at": job.created_at.isoformat()}
+                   for job, oid in alerts],
+        "kipps_mode": "live" if settings.kipps_live else "demo (calls recorded, not sent)",
+        "kipps_recorded": [{"call": name, "payload": _masked(payload)}
+                           for name, payload in (kipps.calls[-15:] if isinstance(kipps, RecordingKipps) else [])],
+    }
+
+
+def _masked(payload: dict[str, object]) -> dict[str, object]:
+    out = dict(payload)
+    for key in ("phone", "phone_number", "to"):
+        if isinstance(out.get(key), str):
+            out[key] = mask(str(out[key]))
+    return out
+
+
+@router.get("/orders")
+def list_orders(session: SessionDep) -> list[dict[str, object]]:
+    orders = session.scalars(select(Order).order_by(Order.id.desc()).limit(LIST_LIMIT)).all()
+    return [order_view(o) for o in orders]
+
+
+@router.get("/orders/{order_id}")
+def order_detail(order_id: str, session: SessionDep) -> dict[str, object]:
+    order = session.scalar(select(Order).where(Order.order_id == order_id))
+    if order is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "order not found")
+    audit = session.scalars(select(AuditEvent).where(AuditEvent.order_pk == order.id).order_by(AuditEvent.id)).all()
+    jobs = session.scalars(select(Job).where(Job.order_pk == order.id).order_by(Job.id)).all()
+    return {
+        **order_view(order),
+        "audit": [{"from": a.from_stage, "to": a.to_stage, "cause": a.cause, "actor": a.actor,
+                   "at": a.at.isoformat()} for a in audit],
+        "jobs": [{"kind": j.kind, "status": j.status, "attempts": j.attempts, "run_at": j.run_at.isoformat(),
+                  "last_error": j.last_error, "payload": json.loads(j.payload_json)} for j in jobs],
+    }
+
+
+class SimCustomerIn(BaseModel):
+    order_id: str = Field(min_length=1, max_length=40)
+    action: str = Field(min_length=1, max_length=20)
+    date: str = ""
+    address: str = ""
+    pincode: str = ""
+    reason: str = ""
+
+
+@router.post("/sim/customer")
+def simulate_customer(body: SimCustomerIn, session: SessionDep, settings: SettingsDep) -> dict[str, object]:
+    """Demo only: apply what a buyer would tap in WhatsApp, for rehearsals without sending messages."""
+    if not settings.demo_mode:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    order = session.scalar(select(Order).where(Order.order_id == body.order_id))
+    if order is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "order not found")
+    try:
+        result = apply_action(session, order, body.action, body.model_dump(exclude={"order_id", "action"}),
+                              actor="customer")
+    except ActionError as exc:
+        session.rollback()
+        return {"ok": False, "reply": str(exc), "stage": order.stage}
+    session.commit()
+    return {"ok": True, "reply": result.reply, "stage": result.stage}
+
+
+@router.post("/demo/reset")
+def demo_reset(request: Request, session: SessionDep, settings: SettingsDep) -> dict[str, bool]:
+    if not settings.demo_mode:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    for table in (Job, AuditEvent, InboundEvent, Order):
+        session.execute(delete(table))
+    session.commit()
+    kipps = request.app.state.kipps
+    if isinstance(kipps, RecordingKipps):
+        kipps.calls.clear()
+    return {"ok": True}
