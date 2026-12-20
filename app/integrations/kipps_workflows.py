@@ -131,6 +131,26 @@ def _edge_json(edge: Edge) -> dict[str, Any]:
     }
 
 
+# Seller alerts use Kipps' own approved template, sent from the Kipps.AI number, so they work before Meta approves
+# the store's number or templates. {{1}} and {{2}} are filled from the Contact.
+ALERT_TEMPLATE = "account_event_alert_v1"
+ALERT_PARAMS = ("ConfirmIt order {{order_id}}", "{{last_event}}")
+
+
+def alert_settings(numbers: list[str]) -> dict[str, Any]:
+    body = [{"id": str(i), "key": str(i), "value": v, "useValue": True} for i, v in enumerate(ALERT_PARAMS, start=1)]
+    return {"templateName": ALERT_TEMPLATE, "parameters": {"BODY": body}, "notifyNumbers": numbers}
+
+
+def alert_components_of(workflow: dict[str, Any] | None) -> Any:
+    """The alert template's text, copied from a saved notification step (Kipps fills it when picked in the UI)."""
+    for node in (workflow or {}).get("nodes", []):
+        data = node.get("data", {})
+        if node.get("type") == "whatsappNotificationNode" and data.get("templateName") == ALERT_TEMPLATE:
+            return data.get("components")
+    return None
+
+
 def sender_of(workflow: dict[str, Any] | None) -> dict[str, Any]:
     """The WhatsApp number settings chosen in any template step of a saved workflow."""
     for node in (workflow or {}).get("nodes", []):
@@ -143,7 +163,8 @@ def sender_of(workflow: dict[str, Any] | None) -> dict[str, Any]:
 def render(graph: tuple[list[Node], list[Edge]], campaign_uuid: str, saved: dict[str, Any] | None = None,
            dropped_payload_fields: frozenset[str] = frozenset({"order_stage"}),
            sender: dict[str, Any] | None = None, voice_agent: dict[str, str] | None = None,
-           components: dict[str, Any] | None = None) -> dict[str, Any]:
+           components: dict[str, Any] | None = None, alert_numbers: list[str] | None = None,
+           alert_components: Any = None) -> dict[str, Any]:
     """Return workflow_data. Keeps UI-only settings of saved nodes; this module owns names, rules and edges."""
     nodes, edges = graph
     ids = {n.id for n in nodes}
@@ -160,6 +181,10 @@ def render(graph: tuple[list[Node], list[Edge]], campaign_uuid: str, saved: dict
             data.update(sender)  # every template step sends from the same WhatsApp number
         if node.type == "whatsappNode" and components and data.get("templateName") in components:
             data["components"] = components[data["templateName"]]  # the template's text, shown in the Kipps canvas
+        if node.type == "whatsappNotificationNode" and alert_numbers:
+            data.update(alert_settings(alert_numbers))
+            if alert_components and not data.get("components"):
+                data["components"] = alert_components
         if node.type == "callNode" and voice_agent:
             data.update(voice_agent)  # {"agentId": ..., "agentName": ...}
         if node.type == "apiTriggerNode" and "fieldMapping" in data:

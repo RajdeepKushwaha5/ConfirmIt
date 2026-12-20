@@ -125,7 +125,16 @@ Reply to this message if you have any question about your order.
 
 ---
 
-## 5. `seller_alert_en`: alert to the seller's team (WhatsApp Notification step)
+## 5. Seller-team alerts (WhatsApp Notification step)
+
+The "Alert seller team" steps use **Kipps' own approved template `account_event_alert_v1`**, sent from the
+Kipps.AI number, so alerts work before Meta approves the store's number or templates. Its `{{1}}` is
+`ConfirmIt order {{order_id}}` and its `{{2}}` is `{{last_event}}` (both from the Contact). Recipients come from
+`SELLER_ALERT_NUMBERS` in `.env` and are set by `scripts/kipps_setup.py`.
+
+`seller_alert_en` below is our own version, for sending alerts from the store's connected number instead.
+
+### `seller_alert_en`
 
 **Variables:** {{1}} `order_id` · {{2}} `last_event`
 **Samples:** CI-1042 · high-risk COD order unconfirmed, now on hold

@@ -17,7 +17,13 @@ from typing import Any
 import httpx
 
 from app.config import get_settings
-from app.integrations.kipps_workflows import confirmation_graph, render, rescue_graph, sender_of
+from app.integrations.kipps_workflows import (
+    alert_components_of,
+    confirmation_graph,
+    render,
+    rescue_graph,
+    sender_of,
+)
 
 STAGES = ["placed", "awaiting_confirmation", "address_fixed", "confirmed", "prepaid", "on_hold", "cancelled",
           "shipped", "out_for_delivery", "delivery_failed", "rescue_scheduled", "delivered", "returned", "needs_human"]
@@ -67,8 +73,10 @@ def save_workflow(http: httpx.Client, which: str, campaign_uuid: str, dry_run: b
     name = http.get(f"/speech/voicebot/{voice}/").json().get("name", "") if voice else ""
     agent = {"agentId": voice, "agentName": name} if voice else None
     templates = {t["name"]: t.get("components") for t in http.get("/integrations/get-whatsapp-templates/").json()}
+    numbers = [n.strip() for n in get_settings().seller_alert_numbers.split(",") if n.strip()]
     workflow = render(GRAPHS[which](), campaign_uuid, saved, sender=sender_of(other), voice_agent=agent,
-                      components=templates)
+                      components=templates, alert_numbers=numbers or None,
+                      alert_components=alert_components_of(saved) or alert_components_of(other))
     check = http.post(f"{path}workflow/check/", json={"workflow_data": workflow})
     print(f"workflow check ({check.status_code}):", json.dumps(check.json(), ensure_ascii=False)[:1500])
     if dry_run:

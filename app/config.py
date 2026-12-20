@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     kipps_ndr_webhook_url: str = ""  # Campaign B: API/Webhook trigger URL
     kipps_agent_uuid: str = ""  # WhatsApp agent used for one-off template sends
     kipps_voice_agent_id: str = ""  # Hindi voice agent placed in the campaigns' call steps
+    seller_alert_numbers: str = ""  # comma-separated, country code, no "+": who gets the seller-team WhatsApp alerts
     kipps_callback_token: str = ""  # secret path segment for Kipps -> backend calls
 
     # Webhook secrets

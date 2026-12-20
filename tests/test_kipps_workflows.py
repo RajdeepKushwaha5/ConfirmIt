@@ -106,3 +106,12 @@ def test_template_steps_use_language_specific_names_and_contact_placeholders() -
     assert values == ["{{first_name}}", "{{order_id}}", "{{order_amount}}", "{{items_summary}}", "{{address_short}}"]
     assert steps["Confirm order (Hindi)"]["components"][0]["text"] == "नमस्ते {{1}}"
     assert "components" not in steps["Confirm order (English)"]
+
+
+def test_alert_steps_use_the_kipps_alert_template_and_the_configured_numbers() -> None:
+    out = render(rescue_graph(), "c", alert_numbers=["919876543210"], alert_components=[{"type": "BODY"}])
+    alerts = [n["data"] for n in out["nodes"] if n["type"] == "whatsappNotificationNode"]
+    assert alerts and all(a["templateName"] == "account_event_alert_v1" for a in alerts)
+    assert alerts[0]["notifyNumbers"] == ["919876543210"]
+    assert [p["value"] for p in alerts[0]["parameters"]["BODY"]] == ["ConfirmIt order {{order_id}}", "{{last_event}}"]
+    assert alerts[0]["components"] == [{"type": "BODY"}]
