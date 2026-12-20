@@ -54,18 +54,33 @@ def router(node_id: str, name: str, column: int, row: float, contact_field: str,
                 {"contactField": contact_field, "operator": operator, "value": value})
 
 
+TEMPLATE_PARAMS: dict[str, tuple[str, ...]] = {  # {{1}}, {{2}} ... filled from Contact fields when Kipps sends
+    "cod_confirm": ("first_name", "order_id", "order_amount", "items_summary", "address_short"),
+    "cod_reminder": ("first_name", "order_id", "order_amount"),
+    "ndr_rescue": ("first_name", "order_id", "ndr_reason"),
+}
+
+
+def template_step(node_id: str, name: str, column: int, row: float, base: str, language: str) -> Node:
+    """A WhatsApp Template step. Each language has its own template name: Kipps matches templates by name only."""
+    body = [{"id": str(i), "key": str(i), "value": f"{{{{{field}}}}}", "useValue": True}
+            for i, field in enumerate(TEMPLATE_PARAMS[base], start=1)]
+    return Node(node_id, "whatsappNode", name, column, row,
+                {"templateName": f"{base}_{language}", "parameters": {"BODY": body}})
+
+
 def confirmation_graph() -> tuple[list[Node], list[Edge]]:
     """Campaign A: confirm a new COD order, remind once, call high-risk buyers, alert the team otherwise."""
     nodes = [
         Node("dndnode_1", "apiTriggerNode", "New COD order (ConfirmIt backend)", 0, 2,
              {"fieldMapping": TRIGGER_MAPPING}),
         router("dndnode_2", "Buyer language is Hindi?", 1, 2, "language", "equals", "hi"),
-        Node("dndnode_3", "whatsappNode", "Confirm order (English)", 2, 1),
-        Node("dndnode_4", "whatsappNode", "Confirm order (Hindi)", 2, 3),
+        template_step("dndnode_3", "Confirm order (English)", 2, 1, "cod_confirm", "en"),
+        template_step("dndnode_4", "Confirm order (Hindi)", 2, 3, "cod_confirm", "hi"),
         router("dndnode_10", "Still awaiting confirmation?", 3, 2, "order_stage", "equals", "awaiting_confirmation"),
         router("dndnode_11", "Buyer language is Hindi? (reminder)", 4, 2, "language", "equals", "hi"),
-        Node("dndnode_5", "whatsappNode", "Reminder (English)", 5, 1),
-        Node("dndnode_6", "whatsappNode", "Reminder (Hindi)", 5, 3),
+        template_step("dndnode_5", "Reminder (English)", 5, 1, "cod_reminder", "en"),
+        template_step("dndnode_6", "Reminder (Hindi)", 5, 3, "cod_reminder", "hi"),
         router("dndnode_12", "Still awaiting after reminder?", 6, 2, "order_stage", "equals", "awaiting_confirmation"),
         router("dndnode_7", "High risk (score 60+)?", 7, 2, "risk_score", "greater_than_or_equal", "60"),
         Node("dndnode_8", "callNode", "Hindi confirmation call", 8, 1),
@@ -91,8 +106,8 @@ def rescue_graph() -> tuple[list[Node], list[Edge]]:
     nodes = [
         Node("dndnode_1", "apiTriggerNode", "Delivery failed (courier NDR)", 0, 2, {"fieldMapping": TRIGGER_MAPPING}),
         router("dndnode_2", "Buyer language is Hindi?", 1, 2, "language", "equals", "hi"),
-        Node("dndnode_3", "whatsappNode", "Rescue options (English)", 2, 1),
-        Node("dndnode_4", "whatsappNode", "Rescue options (Hindi)", 2, 3),
+        template_step("dndnode_3", "Rescue options (English)", 2, 1, "ndr_rescue", "en"),
+        template_step("dndnode_4", "Rescue options (Hindi)", 2, 3, "ndr_rescue", "hi"),
         router("dndnode_5", "Still undelivered, no choice made?", 3, 2, "order_stage", "equals", "delivery_failed"),
         Node("dndnode_6", "callNode", "Hindi rescue call", 4, 1),
         Node("dndnode_7", "whatsappNotificationNode", "Alert seller team", 4, 3.2),
@@ -127,7 +142,8 @@ def sender_of(workflow: dict[str, Any] | None) -> dict[str, Any]:
 
 def render(graph: tuple[list[Node], list[Edge]], campaign_uuid: str, saved: dict[str, Any] | None = None,
            dropped_payload_fields: frozenset[str] = frozenset({"order_stage"}),
-           sender: dict[str, Any] | None = None, voice_agent: dict[str, str] | None = None) -> dict[str, Any]:
+           sender: dict[str, Any] | None = None, voice_agent: dict[str, str] | None = None,
+           components: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return workflow_data. Keeps UI-only settings of saved nodes; this module owns names, rules and edges."""
     nodes, edges = graph
     ids = {n.id for n in nodes}
@@ -142,6 +158,8 @@ def render(graph: tuple[list[Node], list[Edge]], campaign_uuid: str, saved: dict
                 "campaignUuid": campaign_uuid, **node.settings}
         if node.type == "whatsappNode" and not data.get("numberId"):
             data.update(sender)  # every template step sends from the same WhatsApp number
+        if node.type == "whatsappNode" and components and data.get("templateName") in components:
+            data["components"] = components[data["templateName"]]  # the template's text, shown in the Kipps canvas
         if node.type == "callNode" and voice_agent:
             data.update(voice_agent)  # {"agentId": ..., "agentName": ...}
         if node.type == "apiTriggerNode" and "fieldMapping" in data:

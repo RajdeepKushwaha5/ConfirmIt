@@ -50,7 +50,7 @@ def _execute(session: Session, job: Job, order: Order | None, kipps: KippsPort, 
         kipps.trigger_campaign(settings.kipps_ndr_webhook_url or "campaign-b", lead_payload(order))
     elif job.kind == state.SEND_UPDATE:
         status_text = str(job.payload.get("status_text", order.stage))
-        kipps.send_template(order.phone, settings.template_order_update,
+        kipps.send_template(order.phone, f"{settings.template_order_update}_{order.language}",
                             [order.first_name, order.order_id, status_text])
     elif job.kind == state.CONFIRM_DEADLINE:
         return run_confirm_deadline(session, order)

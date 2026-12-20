@@ -66,7 +66,9 @@ def save_workflow(http: httpx.Client, which: str, campaign_uuid: str, dry_run: b
     voice = get_settings().kipps_voice_agent_id
     name = http.get(f"/speech/voicebot/{voice}/").json().get("name", "") if voice else ""
     agent = {"agentId": voice, "agentName": name} if voice else None
-    workflow = render(GRAPHS[which](), campaign_uuid, saved, sender=sender_of(other), voice_agent=agent)
+    templates = {t["name"]: t.get("components") for t in http.get("/integrations/get-whatsapp-templates/").json()}
+    workflow = render(GRAPHS[which](), campaign_uuid, saved, sender=sender_of(other), voice_agent=agent,
+                      components=templates)
     check = http.post(f"{path}workflow/check/", json={"workflow_data": workflow})
     print(f"workflow check ({check.status_code}):", json.dumps(check.json(), ensure_ascii=False)[:1500])
     if dry_run:

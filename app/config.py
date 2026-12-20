@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     courier_webhook_secret: str = ""
 
     # Templates (names can change if Meta rejects a version)
-    template_order_update: str = "order_update_v1"
+    # Base name; the language is appended (order_update_en / order_update_hi). Kipps tells templates apart by name
+    # only, so each language has its own name (see BUGS.md #7).
+    template_order_update: str = "order_update"
 
     # Business rules
     store_median_amount: float = 800.0

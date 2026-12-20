@@ -95,3 +95,14 @@ def test_render_puts_the_voice_agent_on_every_call_step() -> None:
     out = render(rescue_graph(), "c", voice_agent={"agentId": "v-1", "agentName": "Hindi call"})
     calls = [n["data"] for n in out["nodes"] if n["type"] == "callNode"]
     assert calls and all(d["agentId"] == "v-1" for d in calls)
+
+
+def test_template_steps_use_language_specific_names_and_contact_placeholders() -> None:
+    out = render(confirmation_graph(), "c", components={"cod_confirm_hi": [{"type": "BODY", "text": "नमस्ते {{1}}"}]})
+    steps = {n["data"]["customName"]: n["data"] for n in out["nodes"] if n["type"] == "whatsappNode"}
+    assert steps["Confirm order (English)"]["templateName"] == "cod_confirm_en"
+    assert steps["Reminder (Hindi)"]["templateName"] == "cod_reminder_hi"
+    values = [p["value"] for p in steps["Confirm order (English)"]["parameters"]["BODY"]]
+    assert values == ["{{first_name}}", "{{order_id}}", "{{order_amount}}", "{{items_summary}}", "{{address_short}}"]
+    assert steps["Confirm order (Hindi)"]["components"][0]["text"] == "नमस्ते {{1}}"
+    assert "components" not in steps["Confirm order (English)"]

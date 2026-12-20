@@ -180,3 +180,20 @@ def test_worker_runs_deadline_and_seller_alert(
         assert order.stage == "on_hold"
         alert = session.scalar(select(Job).where(Job.kind == state.NOTIFY_SELLER))
         assert alert is not None and alert.status == "done"
+
+
+def test_status_update_uses_the_template_for_the_buyers_language(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    from app.services.actions import apply_action
+    from app.services.courier import apply_courier_event
+
+    with factory() as session:
+        order, _ = create_order(session, new_order(language="hi"), settings)
+        apply_action(session, order, "confirm", {}, "customer")
+        apply_courier_event(session, settings, order.order_id, "shipped", event_id="s-1")
+        session.commit()
+    run_due_jobs(factory, kipps, settings)
+    sends = [p for name, p in kipps.calls if name == "send_template"]
+    assert [s["template_name"] for s in sends] == ["order_update_hi"]
+    assert sends[0]["parameters"][2] == "भेज दिया गया"
