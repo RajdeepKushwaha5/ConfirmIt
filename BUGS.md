@@ -72,7 +72,26 @@ browser-signature block) on every API call, including `POST /api/v1/contacts/cus
 The Developer API docs don't mention it. **Workaround:** send an explicit `User-Agent` (ConfirmIt sends
 `ConfirmIt/0.1`).
 
+## 7. Templates with the same name in two languages cannot be told apart
+
+**Seen:** 20 Dec 2026. Meta allows one template name in several languages, and the Template tab accepts it: we had
+`cod_confirm_v1` approved in English (id …669) and Hindi (id …288).
+
+1. Workflow → WhatsApp Template step → Select WhatsApp Template. The list shows `cod_confirm_v1` twice with no
+   language.
+2. Pick either entry: the preview is the Hindi text both times.
+3. The saved step stores only `templateName: "cod_confirm_v1"` (no language or template id), and
+   `POST /integrations/external/whatsapp/send-template/` also takes only `template_name`.
+
+**Expected:** a language (or template id) per step and per API call. **Actual:** an "English" step would send the
+Hindi template. **Workaround in ConfirmIt:** one name per language (`cod_confirm_en`, `cod_confirm_hi`, …), set in
+[`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py).
+
 ## Suggestions (not bugs)
+
+- **Secrets in an API response.** `GET /integrations/whatsapp-user/` returns, for each number, long-lived values
+  such as the Meta connection `code` and a `whatsapp_webhook_token` in plain text. A developer API key that only
+  needs to read numbers should not receive them; masking them would limit the damage of a leaked key.
 
 - **Signed callbacks.** Inbound calls to the campaign webhook need an `Api-Key` (good). Calls *from* Kipps to a
   customer's server (API functions, voice end-of-call webhook) carry no signature, so receivers must hide a secret in

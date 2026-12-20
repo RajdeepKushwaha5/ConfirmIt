@@ -54,7 +54,7 @@ sequenceDiagram
   Backend->>Backend: risk score, stage = awaiting_confirmation, queue jobs (outbox)
   Backend->>Kipps: upsert Contact (14 custom fields, tags)
   Backend->>Kipps: POST Campaign A webhook trigger
-  Kipps->>Buyer: cod_confirm_v1 (EN or HI) [Confirm] [Change address] [Cancel]
+  Kipps->>Buyer: cod_confirm_en or cod_confirm_hi [Confirm] [Change address] [Cancel]
   Buyer->>Kipps: taps Confirm
   Kipps->>Backend: AI agent function order_action
   Backend->>Backend: ownership check, stage = confirmed, audit row
@@ -71,18 +71,18 @@ sequenceDiagram
 | **Workflow campaign A: COD confirmation** (12 nodes, 22 edges) | API/Webhook trigger (field mapping) → Router *language* → Template *confirm (EN/HI)* → Router *still awaiting?* → Router *language* → Template *reminder (EN/HI)* → Router *still awaiting?* → Router *risk ≥ 60* → **Phone call** (Hindi voice agent) or **WhatsApp notification** to the seller team. Every failed send or unanswered call also alerts the team. |
 | **Workflow campaign B: delivery rescue** (7 nodes, 13 edges) | Webhook trigger → Router *language* → Template *rescue options (EN/HI)* → Router *still undelivered?* → Hindi rescue call / team alert. |
 | **Workflows as code** | Both graphs are defined in [`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py), validated by Kipps' `workflow/check` endpoint, and saved by [`scripts/kipps_setup.py`](scripts/kipps_setup.py). Re-running keeps settings chosen in the UI (templates, numbers). Unit tests check every edge uses a real Kipps output and every node is reachable. |
-| **WhatsApp templates** (Utility, EN + HI) | `cod_confirm_v1`, `cod_reminder_v1`, `ndr_rescue_v1`, `order_update_v1` with quick-reply buttons ([texts](kipps/templates.md)). |
+| **WhatsApp templates** (Utility, EN + HI) | `cod_confirm`, `cod_reminder`, `ndr_rescue`, `order_update` in `_en` and `_hi`, plus `seller_alert_en`, with quick-reply buttons ([texts](kipps/templates.md)). One name per language, because Kipps picks templates by name only ([BUGS.md](BUGS.md) #7). Workflow steps fill `{{1}}`, `{{2}}` … from Contact fields. |
 | **WhatsApp AI agent** | Bilingual instructions for every button and question; voice notes on; **API functions** `order_action` and `get_order_status` call our backend; built-in **Assign to Human Agent** for handoff. |
 | **Knowledge base** | "Desi Threads store policies" (COD, UPI, delivery times, failed deliveries, returns) attached to the agent ([text](kipps/knowledge-base.md)). |
 | **Hindi voice agent** | Welcome message and instructions use `{{first_name}}`, `{{order_id}}`, `{{order_amount}}`, `{{items_summary}}`, `{{address_short}}` from the Contact; Hindi speech recognition; end-of-call webhook → `/kipps/{token}/call-ended`, which applies confirm / cancel. |
-| **Send-template API** | One-off status updates (`order_update_v1`): shipped, out for delivery. |
+| **Send-template API** | One-off status updates in the buyer's language (`order_update_en` / `order_update_hi`): shipped, out for delivery. |
 | **Inbox** | Handed-off chats arrive in manual mode with the AI-written summary on the Contact. |
 
 | Campaign A in Kipps | Campaign B in Kipps |
 |---|---|
 | ![Campaign A](docs/kipps/campaign-a-workflow.png) | ![Campaign B](docs/kipps/campaign-b-workflow.png) |
 
-**Found while building:** six reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
+**Found while building:** seven reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
 
 ## Engineering
 

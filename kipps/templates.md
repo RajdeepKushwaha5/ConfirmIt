@@ -1,7 +1,9 @@
 # WhatsApp templates (submit in Kipps → Templates)
 
-All four: category **Utility**, no promotion, no links. Each has an English (`en_US`) and a Hindi (`hi`) version
-under the same name. If Kipps asks for one language per name, add `_hi` to the Hindi names.
+All are category **Utility**, no promotion, no links. Every language has **its own template name**
+(`cod_confirm_en`, `cod_confirm_hi`, …): Kipps workflow steps and its send-template API pick a template by name only,
+so one name in two languages cannot be told apart (see [BUGS.md](../BUGS.md) #7). Names in use:
+`cod_confirm_en/hi`, `cod_reminder_en/hi`, `ndr_rescue_en/hi`, `order_update_en/hi`, `seller_alert_en`.
 
 Body variables are positional (`{{1}}`, `{{2}}` …). Map them in the WhatsApp Template node to the contact's
 custom fields listed under each template. Meta asks for a sample value per variable; use the ones given.
@@ -11,7 +13,7 @@ per variable, quick-reply buttons ≤ 25 characters (we keep ≤ 20 for the Kipp
 
 ---
 
-## 1. `cod_confirm_v1`: confirm a new COD order
+## 1. `cod_confirm_en` / `cod_confirm_hi`: confirm a new COD order
 
 **Variables:** {{1}} `first_name` · {{2}} `order_id` · {{3}} `order_amount` · {{4}} `items_summary` ·
 {{5}} `address_short`
@@ -43,7 +45,7 @@ Please confirm your order so we can ship it.
 
 ---
 
-## 2. `cod_reminder_v1`: reminder when there is no reply
+## 2. `cod_reminder_en` / `cod_reminder_hi`: reminder when there is no reply
 
 **Variables:** {{1}} `first_name` · {{2}} `order_id` · {{3}} `order_amount`
 **Samples:** Priya · CI-1042 · 799
@@ -68,7 +70,7 @@ We will ship it only after you confirm.
 
 ---
 
-## 3. `ndr_rescue_v1`: the courier could not deliver
+## 3. `ndr_rescue_en` / `ndr_rescue_hi`: the courier could not deliver
 
 **Variables:** {{1}} `first_name` · {{2}} `order_id` · {{3}} `ndr_reason`
 **Samples:** Priya · CI-1042 · customer not available
@@ -97,7 +99,7 @@ Please choose what to do next so we can try again.
 
 ---
 
-## 4. `order_update_v1`: status updates (shipped, out for delivery, delivery day)
+## 4. `order_update_en` / `order_update_hi`: status updates (shipped, out for delivery, delivery day)
 
 **Variables:** {{1}} `first_name` · {{2}} `order_id` · {{3}} `status_text`
 **Samples:** Priya · CI-1042 · out for delivery today
@@ -123,8 +125,24 @@ Reply to this message if you have any question about your order.
 
 ---
 
+## 5. `seller_alert_en`: alert to the seller's team (WhatsApp Notification step)
+
+**Variables:** {{1}} `order_id` · {{2}} `last_event`
+**Samples:** CI-1042 · high-risk COD order unconfirmed, now on hold
+
+```
+ConfirmIt alert for order {{1}}: {{2}}.
+
+Please review it on the seller dashboard.
+```
+**Footer:** `ConfirmIt seller alerts`
+**Buttons:** none
+
+---
+
 ## If a template is rejected
 
 - Re-categorised as Marketing: remove any word that sounds like an offer. These have none.
 - "Too many variables for the length": add one more fixed sentence (Meta checks the ratio).
-- Resubmit with `_v2` in the name. The backend reads template names from settings, so nothing else changes.
+- Resubmit under a new name and update `TEMPLATE_PARAMS` / `template_step` in `app/integrations/kipps_workflows.py`
+  (and `TEMPLATE_ORDER_UPDATE` for status updates), then rerun `scripts/kipps_setup.py`.
