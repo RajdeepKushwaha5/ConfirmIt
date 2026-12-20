@@ -11,7 +11,7 @@ what we expected, what happened, and how ConfirmIt works around it. Dates are IS
 2. `POST` again with the same phone, `"tags": ["cod", "rescued"]` and `"custom_fields": {"order_stage": "rescue_scheduled"}` → 200.
 3. `GET /api/v1/contacts/view-details/+919000000001/`.
 
-**Expected:** tags `["cod", "rescued"]` (the docs say updates to an existing phone number are merged).
+**Expected:** tags `["cod", "rescued"]`, since the same call updates the other fields of the existing contact.
 **Actual:** `order_stage` is updated, but tags are still `["cod", "risk-low"]`: tags are neither added nor removed,
 with no error.
 **Workaround in ConfirmIt:** after the POST, compare the returned tags and `PATCH /api/v1/contacts/contacts/{id}/`
@@ -43,20 +43,14 @@ session field) would remove that extra step.
 
 1. `POST /speech/voicebot/` with `name`, a multi-line `prompt`, `"user_language": "hi"`, `"first_message_choice": "bot"`.
 2. Response 201, but `"user_language": "en"`.
-3. Open the agent in the dashboard: Agent Instructions show the default "You are a helpful assistant.", not the posted
-   prompt.
+3. Open the agent in the dashboard: the posted prompt is not there, and the greeting field shows the default
+   "You are a helpful assistant."
 
 **Expected:** the posted prompt and language on the active version (or a 400 naming the accepted language codes).
 **Actual:** both silently replaced by defaults.
 **Workaround:** set the instructions and language in the dashboard.
 
-## 4. Changing a voice agent's language clears the speech provider and disables Save without a reason
-
-Speech Settings → User Language: English → Hindi. Provider and Model become empty, "Please select a provider" appears
-under them, and **Save Configuration** turns grey. Nothing says the provider must be chosen again for the new
-language. Re-selecting Deepgram / Nova 2 enables Save.
-
-## 5. A new WhatsApp number starts with automatic replies off, and setup never says so
+## 4. A new WhatsApp number starts with automatic replies off, and setup never says so
 
 1. Connect a number (Integration → WhatsApp Business) and attach it to a WhatsApp AI agent (WhatsApp Settings).
 2. Message the number. The conversation lands in the Inbox as **MANUAL** and the agent never replies.
@@ -65,14 +59,14 @@ language. Re-selecting Deepgram / Nova 2 enables Save.
 **Expected:** an attached agent replies, or the setup flow / agent page says automatic replies are off.
 **Actual:** silence; only the Inbox settings page shows the switch.
 
-## 6. Python's standard HTTP client is blocked by `backend.kipps.ai`
+## 5. Python's standard HTTP client is blocked by `backend.kipps.ai`
 
 `urllib.request` with its default `User-Agent` (`Python-urllib/3.x`) gets **403 "error code: 1010"** (Cloudflare
 browser-signature block) on every API call, including `POST /api/v1/contacts/custom-fields/`. curl and httpx work.
 The Developer API docs don't mention it. **Workaround:** send an explicit `User-Agent` (ConfirmIt sends
 `ConfirmIt/0.1`).
 
-## 7. Templates with the same name in two languages cannot be told apart
+## 6. Templates with the same name in two languages cannot be told apart
 
 **Seen:** 20 Dec 2026. Meta allows one template name in several languages, and the Template tab accepts it: we had
 `cod_confirm_v1` approved in English (id …669) and Hindi (id …288).
@@ -81,7 +75,7 @@ The Developer API docs don't mention it. **Workaround:** send an explicit `User-
    language.
 2. Pick either entry: the preview is the Hindi text both times.
 3. The saved step stores only `templateName: "cod_confirm_v1"` (no language or template id), and
-   `POST /integrations/external/whatsapp/send-template/` also takes only `template_name`.
+   `POST /integrations/external/whatsapp/send-template/` is documented with `template_name` only.
 
 **Expected:** a language (or template id) per step and per API call. **Actual:** an "English" step would send the
 Hindi template. **Workaround in ConfirmIt:** one name per language (`cod_confirm_en`, `cod_confirm_hi`, …), set in
@@ -90,12 +84,11 @@ Hindi template. **Workaround in ConfirmIt:** one name per language (`cod_confirm
 ## Suggestions (not bugs)
 
 - **Secrets in an API response.** `GET /integrations/whatsapp-user/` returns, for each number, long-lived values
-  such as the Meta connection `code` and a `whatsapp_webhook_token` in plain text. A developer API key that only
+  in plain text: the Meta access token for the number, the Meta connection `code` and a `whatsapp_webhook_token`. A developer API key that only
   needs to read numbers should not receive them; masking them would limit the damage of a leaked key.
 
 - **Signed callbacks.** Inbound calls to the campaign webhook need an `Api-Key` (good). Calls *from* Kipps to a
   customer's server (API functions, voice end-of-call webhook) carry no signature, so receivers must hide a secret in
   the URL path, as ConfirmIt does. An HMAC header like Shopify's `X-Shopify-Hmac-SHA256` would close that gap.
-- **Billing clarity.** The WhatsApp Business card shows a "Free 30-day trial" badge, and the plans docs say "the first
-  number is free for the first month", but the plan picker that follows lists only paid Monthly / Annual options. It
-  is unclear whether a trial applies (our wallet shows a 999-credit "WhatsApp Recharge" on 18 Dec).
+- **Billing clarity.** The plans docs say "the first number is free for the first month", but our wallet shows a
+  999-credit "WhatsApp Recharge" on 18 Dec 2026 for our first number. It is unclear whether the free month applies.

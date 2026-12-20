@@ -2,7 +2,7 @@
 
 All are category **Utility**, no promotion, no links. Every language has **its own template name**
 (`cod_confirm_en`, `cod_confirm_hi`, …): Kipps workflow steps and its send-template API pick a template by name only,
-so one name in two languages cannot be told apart (see [BUGS.md](../BUGS.md) #7). Names in use:
+so one name in two languages cannot be told apart (see [BUGS.md](../BUGS.md) #6). Names in use:
 `cod_confirm_en/hi`, `cod_reminder_en/hi`, `ndr_rescue_en/hi`, `order_update_en/hi`, `seller_alert_en`.
 
 Body variables are positional (`{{1}}`, `{{2}}` …). Map them in the WhatsApp Template node to the contact's
