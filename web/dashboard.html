@@ -73,6 +73,12 @@
     </div>
 
     <div class="card span-4">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h2 style="margin:0">Live activity</h2><span class="muted">every stage change, from WhatsApp, the Hindi call, the courier or ConfirmIt</span></div>
+      <ul class="feed" id="activity"><li class="muted">Waiting for the first order…</li></ul>
+    </div>
+
+    <div class="card span-4">
       <h2>Orders</h2>
       <div class="scroll"><table><thead><tr><th>Order</th><th>Buyer</th><th>Amount</th><th>Risk</th><th>Stage</th></tr></thead>
         <tbody id="orders"></tbody></table></div>
@@ -133,6 +139,30 @@ function renderHeat(orders) {
   setText("heatNote", orders.length ? `${high} of ${orders.length} orders scored high risk.` : "Oldest top-left, newest bottom-right.");
 }
 
+let seen = new Set();
+let firstFeed = true;
+
+function ago(iso) {
+  const secs = Math.max(0, (Date.now() - Date.parse(iso + "Z")) / 1000);
+  if (secs < 60) return `${Math.round(secs)}s ago`;
+  if (secs < 3600) return `${Math.round(secs / 60)} min ago`;
+  return `${Math.round(secs / 3600)} h ago`;
+}
+
+function renderActivity(events) {
+  const html = events.slice(0, 8).map((e) => {
+    const key = `${e.order_id}|${e.to}|${e.at}`;
+    const fresh = !firstFeed && !seen.has(key);
+    seen.add(key);
+    return `<li class="${fresh ? "flash" : ""}"><span class="when">${esc(ago(e.at))}</span>
+      <b>${esc(e.order_id)}</b> <span class="muted">${esc(e.buyer)}</span>
+      ${pill(e.from, STAGE_LABEL[e.from] || e.from)} <span class="arrow">→</span> ${pill(e.to, STAGE_LABEL[e.to] || e.to)}
+      <span class="chan">${esc(e.channel)}</span><span class="muted cause">${esc(e.cause)}</span></li>`;
+  }).join("");
+  document.getElementById("activity").innerHTML = html || `<li class="muted">Waiting for the first order…</li>`;
+  firstFeed = false;
+}
+
 function renderOrders(orders) {
   document.getElementById("orders").innerHTML = orders.length ? orders.map((o) => `
     <tr class="click${o.order_id === selected ? " sel" : ""}" data-id="${esc(o.order_id)}">
@@ -183,7 +213,8 @@ async function loadDetail() {
 
 async function refresh() {
   try {
-    const [dash, orders] = await Promise.all([api("/api/dashboard"), api("/api/orders")]);
+    const [dash, orders, feed] = await Promise.all([api("/api/dashboard"), api("/api/orders"), api("/api/activity")]);
+    renderActivity(feed);
     renderMetrics(dash.metrics);
     renderHeat(orders);
     renderOrders(orders);
@@ -211,7 +242,7 @@ document.getElementById("reset").addEventListener("click", async () => {
 });
 
 refresh();
-setInterval(() => { refresh(); if (selected) loadDetail(); }, 4000);
+setInterval(() => { refresh(); if (selected) loadDetail(); }, 2500);
 </script>
 </body>
 </html>

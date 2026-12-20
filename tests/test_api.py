@@ -228,3 +228,12 @@ def test_phone_header_is_accepted(client: TestClient) -> None:
     ok = client.post(f"/kipps/{TOKEN}/action", json={"order_id": order_id, "action": "cancel"},
                      headers={"X-Buyer-Phone": "+919876544459"}).json()
     assert ok["ok"] is True and ok["stage"] == "cancelled"
+
+
+def test_activity_feed_lists_stage_changes_newest_first(client: TestClient) -> None:
+    order_id = place(client)["order_id"]
+    action(client, order_id, "confirm")
+    feed = client.get("/api/activity").json()
+    assert [e["to"] for e in feed[:2]] == ["confirmed", "awaiting_confirmation"]
+    assert feed[0]["order_id"] == order_id and feed[0]["channel"] == "buyer on WhatsApp"
+    assert feed[1]["channel"] == "ConfirmIt"

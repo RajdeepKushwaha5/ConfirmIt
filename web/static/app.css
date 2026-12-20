@@ -154,3 +154,15 @@ code { background: rgba(255, 255, 255, .08); padding: 2px 7px; border-radius: 7p
 .banner { background: rgba(251, 191, 36, .08); color: var(--amber); border: 1px solid rgba(251, 191, 36, .25);
   border-radius: 16px; padding: 12px 14px; font-size: 13px; margin-bottom: 14px; }
 .scroll { max-height: 420px; overflow: auto; }
+
+/* live activity feed */
+.feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.feed li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px;
+  background: rgba(255, 255, 255, .03); border: 1px solid transparent; }
+.feed .when { width: 70px; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.feed .arrow { color: var(--ink-3); }
+.feed .chan { font-size: 12px; font-weight: 700; color: var(--lime); }
+.feed .cause { margin-left: auto; font-size: 12px; }
+.feed li.flash { animation: flash 2.4s ease-out; }
+@keyframes flash { 0% { background: rgba(204, 243, 129, .22); border-color: var(--lime); } 100% { background: rgba(255, 255, 255, .03); border-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .feed li.flash { animation: none; border-color: var(--lime); } }

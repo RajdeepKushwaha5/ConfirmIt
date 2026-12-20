@@ -62,6 +62,23 @@ def _masked(payload: dict[str, object]) -> dict[str, object]:
     return out
 
 
+CHANNEL = {"customer": "buyer on WhatsApp", "voice": "buyer on the Hindi call", "courier": "courier",
+           "system": "ConfirmIt", "agent": "support agent"}
+ACTIVITY_LIMIT = 25
+
+
+@router.get("/activity")
+def activity(session: SessionDep) -> list[dict[str, object]]:
+    """The latest stage changes across all orders, newest first, for the dashboard's live feed."""
+    rows = session.execute(
+        select(AuditEvent, Order.order_id, Order.first_name).join(Order, AuditEvent.order_pk == Order.id)
+        .order_by(AuditEvent.id.desc()).limit(ACTIVITY_LIMIT)
+    ).all()
+    return [{"order_id": oid, "buyer": name, "from": a.from_stage, "to": a.to_stage, "cause": a.cause,
+             "actor": a.actor, "channel": CHANNEL.get(a.actor, a.actor), "at": a.at.isoformat()}
+            for a, oid, name in rows]
+
+
 @router.get("/orders")
 def list_orders(session: SessionDep) -> list[dict[str, object]]:
     orders = session.scalars(select(Order).order_by(Order.id.desc()).limit(LIST_LIMIT)).all()
