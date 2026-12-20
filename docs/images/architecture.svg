@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d0718"/><stop offset="1" stop-color="#050505"/>
+    </linearGradient>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#a1a1aa"/>
+    </marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ccf381"/>
+    </marker>
+    <style>
+      .box{fill:#121212;stroke:#262626;stroke-width:1.5}
+      .k{fill:#1a1124;stroke:#7928ca;stroke-width:1.5}
+      .t{fill:#fafafa;font-size:17px;font-weight:700}
+      .s{fill:#a1a1aa;font-size:13px}
+      .h{fill:#ccf381;font-size:13px;font-weight:700;letter-spacing:1.5px}
+      .l{stroke:#a1a1aa;stroke-width:1.6;fill:none;marker-end:url(#a)}
+      .ll{stroke:#ccf381;stroke-width:1.8;fill:none;marker-end:url(#al)}
+      .e{fill:#71717a;font-size:12px}
+    </style>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <text x="40" y="52" fill="#fafafa" font-size="28" font-weight="800">Confirm<tspan fill="#ccf381">It</tspan>
+    <tspan fill="#a1a1aa" font-size="16" font-weight="500" dx="12">architecture</tspan></text>
+  <text x="40" y="80" class="s">Kipps owns every conversation. The backend owns the facts and the clock. The Contact is the shared state.</text>
+
+  <text x="40" y="132" class="h">OUTSIDE</text>
+  <rect x="40" y="145" width="250" height="78" rx="18" class="box"/>
+  <text x="60" y="176" class="t">Store / Shopify</text>
+  <text x="60" y="199" class="s">COD order, consent box (HMAC)</text>
+  <rect x="40" y="243" width="250" height="78" rx="18" class="box"/>
+  <text x="60" y="274" class="t">Courier</text>
+  <text x="60" y="297" class="s">shipped · NDR · delivered (HMAC)</text>
+
+  <text x="350" y="132" class="h">CONFIRMIT BACKEND · FASTAPI</text>
+  <rect x="350" y="145" width="420" height="455" rx="24" class="box"/>
+  <rect x="372" y="168" width="376" height="62" rx="14" fill="#0b0b0b" stroke="#262626"/>
+  <text x="390" y="194" class="t">Intake</text><text x="390" y="215" class="s">signature check · idempotency keys · validation</text>
+  <rect x="372" y="244" width="182" height="78" rx="14" fill="#0b0b0b" stroke="#262626"/>
+  <text x="390" y="272" class="t">State machine</text><text x="390" y="293" class="s">14 stages, audited</text>
+  <text x="390" y="311" class="s">illegal moves refused</text>
+  <rect x="566" y="244" width="182" height="78" rx="14" fill="#0b0b0b" stroke="#262626"/>
+  <text x="584" y="272" class="t">Risk rules</text><text x="584" y="293" class="s">points + written reasons</text>
+  <text x="584" y="311" class="s">low · medium · high</text>
+  <rect x="372" y="336" width="376" height="62" rx="14" fill="#0b0b0b" stroke="#262626"/>
+  <text x="390" y="362" class="t">Jobs table (transactional outbox)</text>
+  <text x="390" y="383" class="s">written with the state change · survives restarts</text>
+  <rect x="372" y="412" width="376" height="62" rx="14" fill="#0b0b0b" stroke="#262626"/>
+  <text x="390" y="438" class="t">Worker + Kipps client</text>
+  <text x="390" y="459" class="s">retries with backoff · circuit breaker · masked logs</text>
+  <rect x="372" y="488" width="376" height="90" rx="14" fill="#0b0b0b" stroke="#ccf381" stroke-opacity=".5"/>
+  <text x="390" y="514" class="t">Kipps callbacks</text>
+  <text x="390" y="535" class="s">/action · /lookup · /call-ended</text>
+  <text x="390" y="556" class="s">secret path token + order owner check</text>
+
+  <text x="850" y="132" class="h">KIPPS.AI</text>
+  <rect x="850" y="145" width="390" height="70" rx="18" class="k"/>
+  <text x="870" y="176" class="t">Contacts (CRM)</text><text x="870" y="198" class="s">14 custom fields · tags · live order_stage</text>
+  <rect x="850" y="229" width="390" height="98" rx="18" class="k"/>
+  <text x="870" y="259" class="t">Workflow campaigns A + B</text>
+  <text x="870" y="281" class="s">webhook trigger → routers → EN/HI templates</text>
+  <text x="870" y="301" class="s">→ reminder → Hindi call → team alert</text>
+  <rect x="850" y="341" width="390" height="98" rx="18" class="k"/>
+  <text x="870" y="371" class="t">WhatsApp AI agent</text>
+  <text x="870" y="393" class="s">API functions · knowledge base · voice notes</text>
+  <text x="870" y="413" class="s">Assign to Human Agent (handoff)</text>
+  <rect x="850" y="453" width="390" height="70" rx="18" class="k"/>
+  <text x="870" y="483" class="t">Hindi voice agent</text><text x="870" y="505" class="s">order details from the Contact · end-of-call webhook</text>
+
+  <rect x="930" y="580" width="230" height="64" rx="32" fill="#ccf381"/>
+  <text x="1045" y="619" fill="#050505" font-size="17" font-weight="800" text-anchor="middle">Buyer: WhatsApp + phone</text>
+
+  <path d="M290 184H350" class="l"/><path d="M290 282H330V200H350" class="l"/>
+  <path d="M560 230V244" class="l"/><path d="M560 322V336" class="l"/><path d="M560 398V412" class="l"/>
+  <path d="M748 430H800V180H850" class="ll"/><text x="776" y="172" class="e">upsert</text>
+  <path d="M748 445H815V278H850" class="ll"/><text x="782" y="270" class="e">start run</text>
+  <path d="M1045 523V580" class="l"/><path d="M1045 439V453" class="l"/>
+  <path d="M1240 390H1262V612H1160" class="l"/>
+  <path d="M850 390H800V530H748" class="ll"/><text x="764" y="522" class="e">buyer's choice</text>
+  <path d="M850 488H815V555H748" class="ll"/><text x="764" y="572" class="e">call result</text>
+  <path d="M770 650H40" stroke="#262626"/>
+  <text x="40" y="684" class="s">Dashboard reads the same database: pipeline, ₹ RTO prevented, risk heat, seller alerts, every call to Kipps.</text>
+</svg>
