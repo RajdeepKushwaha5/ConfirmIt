@@ -1,0 +1,182 @@
+import json
+
+import httpx
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import Settings
+from app.integrations.kipps import CircuitBreaker, HttpKipps, KippsError, RecordingKipps
+from app.integrations.payloads import CUSTOM_FIELDS, contact_payload, lead_payload
+from app.models import Job, Order
+from app.services import state
+from app.services.orders import create_order
+from app.worker import run_due_jobs
+from tests.conftest import new_order
+
+
+def make_client(handler: httpx.MockTransport) -> HttpKipps:
+    client = httpx.Client(base_url="https://kipps.test", transport=handler)
+    return HttpKipps("secret-key", "https://kipps.test", agent_uuid="agent-1", client=client, sleep=lambda _: None)
+
+
+def test_requests_carry_the_api_key_and_documented_bodies() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"message": "Credentials are valid."})
+
+    kipps = make_client(httpx.MockTransport(handler))
+    assert kipps.check_credentials()
+    kipps.upsert_contact({"phone_number": "+919876544459"})
+    kipps.send_template("+919876544459", "order_update_v1", ["Priya", "CI-1", "shipped"])
+    kipps.trigger_campaign("https://kipps.test/campaign/webhook/abc/inbound/", {"phone": "+919876544459"})
+    assert all(r.headers["Authorization"] == "Api-Key secret-key" for r in seen)
+    assert [r.url.path for r in seen] == [
+        "/test/", "/api/v1/contacts/contacts/", "/integrations/external/whatsapp/send-template/",
+        "/campaign/webhook/abc/inbound/",
+    ]
+    body = json.loads(seen[2].content)
+    assert body == {"to": "+919876544459", "template_name": "order_update_v1",
+                    "parameters": ["Priya", "CI-1", "shipped"], "agent_uuid": "agent-1"}
+
+
+def test_upsert_patches_tags_when_kipps_ignored_them() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "c-1", "tags": [{"name": "cod"}, {"name": "risk-low"}]})
+        return httpx.Response(200, json={"id": "c-1", "tags": [{"name": "cod"}, {"name": "rescued"}]})
+
+    kipps = make_client(httpx.MockTransport(handler))
+    result = kipps.upsert_contact({"phone_number": "+919876544459", "tags": ["cod", "rescued"]})
+    assert [r.method for r in seen] == ["POST", "PATCH"]
+    assert seen[1].url.path == "/api/v1/contacts/contacts/c-1/"
+    assert json.loads(seen[1].content) == {"tags": ["cod", "rescued"]}
+    assert result["id"] == "c-1"
+
+
+def test_upsert_skips_patch_when_tags_already_match() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"id": "c-1", "tags": [{"name": "cod"}]})
+
+    make_client(httpx.MockTransport(handler)).upsert_contact({"phone_number": "+919876544459", "tags": ["cod"]})
+    assert [r.method for r in seen] == ["POST"]
+
+
+def test_retries_on_429_then_succeeds() -> None:
+    statuses = iter([429, 503, 200])
+    kipps = make_client(httpx.MockTransport(lambda _: httpx.Response(next(statuses), json={"ok": True})))
+    assert kipps.upsert_contact({"phone_number": "+919876544459"}) == {"ok": True}
+
+
+def test_client_error_is_not_retried() -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(400, text="bad phone")
+
+    kipps = make_client(httpx.MockTransport(handler))
+    with pytest.raises(KippsError) as info:
+        kipps.upsert_contact({"phone_number": "x"})
+    assert not info.value.retryable
+    assert len(calls) == 1
+
+
+def test_network_errors_exhaust_retries_and_open_the_breaker() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    kipps = make_client(httpx.MockTransport(handler))
+    kipps.breaker = CircuitBreaker(threshold=2, cooldown=60, clock=lambda: 0.0)
+    for _ in range(2):
+        with pytest.raises(KippsError, match="ConnectError"):
+            kipps.upsert_contact({"phone_number": "+919876544459"})
+    with pytest.raises(KippsError, match="circuit open"):
+        kipps.upsert_contact({"phone_number": "+919876544459"})
+
+
+def test_breaker_half_opens_after_cooldown() -> None:
+    now = [0.0]
+    breaker = CircuitBreaker(threshold=1, cooldown=10, clock=lambda: now[0])
+    breaker.record(ok=False)
+    assert not breaker.allow()
+    now[0] = 11.0
+    assert breaker.allow()
+
+
+def test_non_json_response_is_returned_raw() -> None:
+    kipps = make_client(httpx.MockTransport(lambda _: httpx.Response(200, text="OK")))
+    assert kipps.upsert_contact({"phone_number": "+91"}) == {"raw": "OK"}
+
+
+def test_payloads_hold_only_order_fields(session: Session, settings: Settings) -> None:
+    order, _ = create_order(session, new_order(), settings)
+    contact = contact_payload(order)
+    assert set(contact["custom_fields"]) == set(CUSTOM_FIELDS)
+    assert contact["phone_number"] == "+919876544459"
+    assert "address" not in contact["custom_fields"]  # only the short form leaves our system
+    lead = lead_payload(order)
+    assert lead["phone"] == "+919876544459" and lead["order_id"] == order.order_id
+    assert "order_stage" not in lead  # routers must read the live stage from the Contact
+
+
+def test_worker_runs_due_jobs_and_marks_them_done(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    with factory() as session:
+        create_order(session, new_order(), settings)
+        session.commit()
+    assert run_due_jobs(factory, kipps, settings) == 2  # sync + trigger; the deadline job is in the future
+    assert [name for name, _ in kipps.calls] == ["upsert_contact", "trigger_campaign"]
+    with factory() as session:
+        statuses = dict(session.execute(select(Job.kind, Job.status)).all())
+    assert statuses[state.SYNC_CONTACT] == "done"
+    assert statuses[state.CONFIRM_DEADLINE] == "pending"
+
+
+def test_worker_retries_then_gives_up_and_alerts(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    with factory() as session:
+        create_order(session, new_order(consent=False), settings)
+        session.commit()
+    kipps.fail_next = 100
+    for _ in range(6):
+        run_due_jobs(factory, kipps, settings)
+        with factory() as session:  # make the retry due now
+            for job in session.scalars(select(Job).where(Job.status == "pending", Job.kind != state.CONFIRM_DEADLINE)):
+                job.run_at = job.created_at
+            session.commit()
+    with factory() as session:
+        sync = session.scalar(select(Job).where(Job.kind == state.SYNC_CONTACT))
+        order = session.scalar(select(Order))
+        assert sync is not None and sync.status == "failed" and sync.attempts == 5
+        assert order is not None and "kipps-failed" in order.tags
+        assert session.scalar(select(Job).where(Job.kind == state.NOTIFY_SELLER)) is not None
+
+
+def test_worker_runs_deadline_and_seller_alert(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    with factory() as session:
+        order, _ = create_order(session, new_order(), settings)
+        order.risk_band = "high"
+        session.commit()
+        for job in session.scalars(select(Job)):
+            job.run_at = job.created_at
+        session.commit()
+    run_due_jobs(factory, kipps, settings)
+    run_due_jobs(factory, kipps, settings)
+    with factory() as session:
+        order = session.scalars(select(Order)).one()
+        assert order.stage == "on_hold"
+        alert = session.scalar(select(Job).where(Job.kind == state.NOTIFY_SELLER))
+        assert alert is not None and alert.status == "done"

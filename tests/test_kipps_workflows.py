@@ -1,0 +1,97 @@
+from collections.abc import Callable
+
+import pytest
+
+from app.integrations.kipps_workflows import (
+    CALL_UNANSWERED,
+    Edge,
+    Node,
+    confirmation_graph,
+    render,
+    rescue_graph,
+)
+
+HANDLES = {
+    "apiTriggerNode": {"success", "failed"},
+    "routerNode": {"true", "false"},
+    "whatsappNode": {"sent", "delivered", "replied", "failed"},
+    "callNode": {"completed", *CALL_UNANSWERED},
+    "whatsappNotificationNode": {"success", "failed"},
+}
+Graph = Callable[[], tuple[list[Node], list[Edge]]]
+
+
+@pytest.mark.parametrize("graph", [confirmation_graph, rescue_graph])
+def test_every_edge_uses_a_real_kipps_handle_and_every_node_is_reachable(graph: Graph) -> None:
+    nodes, edges = graph()
+    types = {n.id: n.type for n in nodes}
+    for edge in edges:
+        assert edge.handle in HANDLES[types[edge.source]], edge
+    reachable, frontier = {"dndnode_1"}, ["dndnode_1"]
+    while frontier:
+        current = frontier.pop()
+        for e in edges:
+            if e.source == current and e.target not in reachable:
+                reachable.add(e.target)
+                frontier.append(e.target)
+    assert reachable == set(types)
+
+
+def test_replied_leads_are_left_to_the_ai_agent() -> None:
+    _, edges = confirmation_graph()
+    assert not [e for e in edges if e.handle == "replied"]
+
+
+def test_reminder_and_call_are_gated_on_the_live_stage() -> None:
+    nodes, edges = confirmation_graph()
+    by_id = {n.id: n for n in nodes}
+    assert by_id["dndnode_10"].settings == {
+        "contactField": "order_stage", "operator": "equals", "value": "awaiting_confirmation"}
+    assert Edge("dndnode_7", "true", "dndnode_8") in edges
+    assert by_id["dndnode_7"].settings["operator"] == "greater_than_or_equal"
+
+
+def test_render_keeps_ui_settings_and_drops_frozen_stage_mapping() -> None:
+    saved = {"nodes": [
+        {"id": "dndnode_3", "data": {"templateId": "t-1", "numberId": "n-1", "customName": "old"}},
+        {"id": "dndnode_1", "data": {"fieldMapping": [
+            {"payloadField": "phone", "contactField": "phone_number"},
+            {"payloadField": "order_stage", "contactField": "order_stage"}]}},
+    ]}
+    out = render(confirmation_graph(), "camp-1", saved)
+    nodes = {n["id"]: n for n in out["nodes"]}
+    assert nodes["dndnode_3"]["data"]["templateId"] == "t-1"
+    assert nodes["dndnode_3"]["data"]["customName"] == "Confirm order (English)"
+    mapped = [m["payloadField"] for m in nodes["dndnode_1"]["data"]["fieldMapping"]]
+    assert mapped[0] == "phone" and "order_id" in mapped and "order_stage" not in mapped
+    assert all(n["data"]["campaignUuid"] == "camp-1" for n in out["nodes"])
+    assert out["edges"][0]["sourceHandle"] == "success"
+
+
+def test_render_rejects_dangling_edges() -> None:
+    nodes = [Node("dndnode_1", "apiTriggerNode", "t", 0, 0)]
+    with pytest.raises(ValueError, match="unknown nodes"):
+        render((nodes, [Edge("dndnode_1", "success", "dndnode_9")]), "c")
+
+
+def test_render_copies_the_chosen_whatsapp_number_to_every_template_step() -> None:
+    saved = {"nodes": [{"id": "dndnode_3", "data": {"numberId": "n-1", "numberLabel": "+91 7", "agentId": "a-1"}}]}
+    out = render(confirmation_graph(), "c", saved)
+    senders = {n["id"]: n["data"].get("numberId") for n in out["nodes"] if n["type"] == "whatsappNode"}
+    assert set(senders.values()) == {"n-1"}
+
+
+def test_trigger_mapping_matches_the_lead_payload(session, settings) -> None:  # type: ignore[no-untyped-def]
+    from app.integrations.kipps_workflows import TRIGGER_MAPPING
+    from app.integrations.payloads import lead_payload
+    from app.services.orders import create_order
+    from tests.conftest import new_order
+
+    order, _ = create_order(session, new_order(), settings)
+    assert {m["payloadField"] for m in TRIGGER_MAPPING} == set(lead_payload(order))
+
+
+def test_render_puts_the_voice_agent_on_every_call_step() -> None:
+    out = render(rescue_graph(), "c", voice_agent={"agentId": "v-1", "agentName": "Hindi call"})
+    calls = [n["data"] for n in out["nodes"] if n["type"] == "callNode"]
+    assert calls and all(d["agentId"] == "v-1" for d in calls)
