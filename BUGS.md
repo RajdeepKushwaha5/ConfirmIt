@@ -1,94 +1,65 @@
-# Kipps.AI issues found while building ConfirmIt
+# Kipps.AI issues I ran into
 
-Everything below was seen during normal use of our own account (no probing). Each entry has steps to reproduce,
-what we expected, what happened, and how ConfirmIt works around it. Dates are IST.
+Notes I kept while building ConfirmIt on my own Kipps account, with what I did to get around each one.
 
-## 1. Contacts API: updating an existing contact with POST ignores `tags`
+## 1. Updating a contact with POST ignores the tags
 
-**Seen:** 19 Dec 2026, `POST /api/v1/contacts/contacts/`
+I created a contact with `POST /api/v1/contacts/contacts/` and tags `["cod", "risk-low"]`. Later I sent the same
+POST for the same phone number with tags `["cod", "rescued"]` and a new `order_stage`.
 
-1. `POST /api/v1/contacts/contacts/` with `{"phone_number": "+919000000001", "tags": ["cod", "risk-low"], "custom_fields": {"order_stage": "awaiting_confirmation"}}` → 201, contact created with both tags.
-2. `POST` again with the same phone, `"tags": ["cod", "rescued"]` and `"custom_fields": {"order_stage": "rescue_scheduled"}` → 200.
-3. `GET /api/v1/contacts/view-details/+919000000001/`.
+The `order_stage` changed, but the tags stayed `["cod", "risk-low"]`, and there was no error. Since the same call
+updates the other fields, I expected the tags to update too.
 
-**Expected:** tags `["cod", "rescued"]`, since the same call updates the other fields of the existing contact.
-**Actual:** `order_stage` is updated, but tags are still `["cod", "risk-low"]`: tags are neither added nor removed,
-with no error.
-**Workaround in ConfirmIt:** after the POST, compare the returned tags and `PATCH /api/v1/contacts/contacts/{id}/`
-with the wanted tags ([`app/integrations/kipps.py`](app/integrations/kipps.py), `upsert_contact`).
+Workaround: after the POST I compare the tags and send a `PATCH /api/v1/contacts/contacts/{id}/` with the right
+ones (`upsert_contact` in [app/integrations/kipps.py](app/integrations/kipps.py)).
 
-## 2. WhatsApp AI agent API functions send `{{phone_number}}` literally
+## 2. `{{phone_number}}` is not filled in WhatsApp API functions
 
-**Seen:** 19 Dec 2026, 22:51 and 23:05
+The docs (Voice Agent, Dynamic parameters) say placeholders also work in WhatsApp function parameters. I set an
+API function URL to `https://<host>/action?phone={{phone_number}}` and messaged the agent on WhatsApp. My server got
+`phone={{phone_number}}` as plain text. Putting it in a header (`X-Buyer-Phone`) gave the same result.
 
-The docs (Voice Agent → Dynamic parameters → "Other places placeholders work") say: *"WhatsApp function parameters.
-A text value in a WhatsApp function can use placeholders, filled from the same sources."*
+This matters because the backend has no way to know which WhatsApp user is asking, so it can't safely act on
+"confirm my order".
 
-1. In a WhatsApp AI agent, add an API Function with URL `https://<host>/action?phone={{phone_number}}`.
-2. Message the agent from WhatsApp so it calls the function.
-3. Our server received the query parameter `phone={{phone_number}}` (unfilled).
-4. Same result with a header `X-Buyer-Phone: {{phone_number}}`.
+Workaround: when no real number arrives, the bot asks the buyer for the last 4 digits of the order's phone number
+and checks them first (`verified_order` in [app/api/kipps_callbacks.py](app/api/kipps_callbacks.py)).
 
-**Expected:** the WhatsApp user's number. **Actual:** the literal placeholder, and the function body carries no
-phone either, so the backend cannot tell which WhatsApp user is asking.
-**Impact:** a backend cannot safely act on "confirm my order X" without knowing who sent it.
-**Workaround in ConfirmIt:** if no real phone arrives, the backend asks the buyer for the last 4 digits of the
-order's phone and checks them before changing anything (`verified_order` in
-[`app/api/kipps_callbacks.py`](app/api/kipps_callbacks.py)). A filled `{{phone_number}}` (or a documented
-session field) would remove that extra step.
+## 3. Voice agent API doesn't apply `prompt` or `user_language`
 
-## 3. Voice agent API: `prompt` and `user_language` are not applied
+I created a voice agent with `POST /speech/voicebot/`, sending a prompt and `"user_language": "hi"`. It returned
+201, but with `"user_language": "en"`, and the prompt didn't show up in the dashboard (the greeting field had the
+default "You are a helpful assistant."). An error would have been easier to deal with than a silent default.
 
-**Seen:** 19 Dec 2026, `POST /speech/voicebot/`
+Workaround: I set the instructions and the language in the dashboard.
 
-1. `POST /speech/voicebot/` with `name`, a multi-line `prompt`, `"user_language": "hi"`, `"first_message_choice": "bot"`.
-2. Response 201, but `"user_language": "en"`.
-3. Open the agent in the dashboard: the posted prompt is not there, and the greeting field shows the default
-   "You are a helpful assistant."
+## 4. Automatic replies are off for a new WhatsApp number
 
-**Expected:** the posted prompt and language on the active version (or a 400 naming the accepted language codes).
-**Actual:** both silently replaced by defaults.
-**Workaround:** set the instructions and language in the dashboard.
+After connecting my number and attaching it to the WhatsApp AI agent, the agent didn't reply to anything. Chats
+showed up in the Inbox as MANUAL. The fix was a switch in Inbox settings (WhatsApp Number Settings, "Automatic
+response"), which was off. Nothing in the setup or the agent page mentions it.
 
-## 4. A new WhatsApp number starts with automatic replies off, and setup never says so
+## 5. Python's built-in `urllib` gets blocked
 
-1. Connect a number (Integration → WhatsApp Business) and attach it to a WhatsApp AI agent (WhatsApp Settings).
-2. Message the number. The conversation lands in the Inbox as **MANUAL** and the agent never replies.
-3. The cause is Inbox → settings (gear) → *WhatsApp Number Settings* → "Automatic response disabled" for the number.
+Requests from Python's `urllib.request` get `403 error code: 1010` from `backend.kipps.ai` on every API call. curl
+and httpx work fine. It seems to be the default `Python-urllib` User-Agent being blocked; sending my own User-Agent
+fixed it. The API docs don't mention this.
 
-**Expected:** an attached agent replies, or the setup flow / agent page says automatic replies are off.
-**Actual:** silence; only the Inbox settings page shows the switch.
+## 6. Same template name in two languages can't be told apart
 
-## 5. Python's standard HTTP client is blocked by `backend.kipps.ai`
+I had `cod_confirm_v1` approved in both English and Hindi. In a workflow's WhatsApp Template step, the dropdown
+lists it twice with no language, and both entries preview the Hindi text. The saved step only keeps the template
+name, and the send-template API is documented with just `template_name`, so an English step would send the Hindi
+message.
 
-`urllib.request` with its default `User-Agent` (`Python-urllib/3.x`) gets **403 "error code: 1010"** (Cloudflare
-browser-signature block) on every API call, including `POST /api/v1/contacts/custom-fields/`. curl and httpx work.
-The Developer API docs don't mention it. **Workaround:** send an explicit `User-Agent` (ConfirmIt sends
-`ConfirmIt/0.1`).
+Workaround: I use a separate name per language (`cod_confirm_en`, `cod_confirm_hi`, and so on), set in
+[app/integrations/kipps_workflows.py](app/integrations/kipps_workflows.py).
 
-## 6. Templates with the same name in two languages cannot be told apart
+## A few suggestions
 
-**Seen:** 20 Dec 2026. Meta allows one template name in several languages, and the Template tab accepts it: we had
-`cod_confirm_v1` approved in English (id …669) and Hindi (id …288).
-
-1. Workflow → WhatsApp Template step → Select WhatsApp Template. The list shows `cod_confirm_v1` twice with no
-   language.
-2. Pick either entry: the preview is the Hindi text both times.
-3. The saved step stores only `templateName: "cod_confirm_v1"` (no language or template id), and
-   `POST /integrations/external/whatsapp/send-template/` is documented with `template_name` only.
-
-**Expected:** a language (or template id) per step and per API call. **Actual:** an "English" step would send the
-Hindi template. **Workaround in ConfirmIt:** one name per language (`cod_confirm_en`, `cod_confirm_hi`, …), set in
-[`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py).
-
-## Suggestions (not bugs)
-
-- **Secrets in an API response.** `GET /integrations/whatsapp-user/` returns, for each number, long-lived values
-  in plain text: the Meta access token for the number, the Meta connection `code` and a `whatsapp_webhook_token`. A developer API key that only
-  needs to read numbers should not receive them; masking them would limit the damage of a leaked key.
-
-- **Signed callbacks.** Inbound calls to the campaign webhook need an `Api-Key` (good). Calls *from* Kipps to a
-  customer's server (API functions, voice end-of-call webhook) carry no signature, so receivers must hide a secret in
-  the URL path, as ConfirmIt does. An HMAC header like Shopify's `X-Shopify-Hmac-SHA256` would close that gap.
-- **Billing clarity.** The plans docs say "the first number is free for the first month", but our wallet shows a
-  999-credit "WhatsApp Recharge" on 18 Dec 2026 for our first number. It is unclear whether the free month applies.
+- `GET /integrations/whatsapp-user/` returns the number's Meta access token, the connection `code` and the
+  `whatsapp_webhook_token` in plain text. If an API key leaks, these leak with it, so masking them would help.
+- Calls from Kipps to my server (API functions and the voice end-of-call webhook) aren't signed, so I had to put a
+  secret in the URL path. A signature header, like Shopify's HMAC header, would be better.
+- The plans page says the first WhatsApp number is free for the first month, but my wallet shows a 999-credit
+  "WhatsApp Recharge" on 18 Dec for my first number. I wasn't sure if the free month applied.
