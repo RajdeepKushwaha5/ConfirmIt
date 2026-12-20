@@ -1,0 +1,48 @@
+"""Settings from environment variables (and .env). Secrets never have defaults that work in production."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "sqlite:///./confirmit.db"
+    public_base_url: str = "http://localhost:8000"
+    demo_mode: bool = True  # enables the courier simulator and the dashboard reset; set false in production
+
+    # Kipps.AI
+    kipps_api_key: str = ""
+    kipps_base_url: str = "https://backend.kipps.ai"
+    kipps_confirm_webhook_url: str = ""  # Campaign A: API/Webhook trigger URL
+    kipps_ndr_webhook_url: str = ""  # Campaign B: API/Webhook trigger URL
+    kipps_agent_uuid: str = ""  # WhatsApp agent used for one-off template sends
+    kipps_voice_agent_id: str = ""  # Hindi voice agent placed in the campaigns' call steps
+    kipps_callback_token: str = ""  # secret path segment for Kipps -> backend calls
+
+    # Webhook secrets
+    shopify_webhook_secret: str = ""
+    courier_webhook_secret: str = ""
+
+    # Templates (names can change if Meta rejects a version)
+    template_order_update: str = "order_update_v1"
+
+    # Business rules
+    store_median_amount: float = 800.0
+    handoff_amount: float = 5000.0
+    rto_cost_rupees: int = 300  # estimated loss per returned COD parcel (two-way shipping + handling)
+    max_delivery_attempts: int = 3
+    confirm_deadline_minutes: int = 120  # unconfirmed after this: high risk -> on hold, otherwise ship
+    worker_poll_seconds: float = 2.0
+    retention_days: int = 90
+
+    @property
+    def kipps_live(self) -> bool:
+        """True when real Kipps calls can be made; otherwise outbound calls are recorded only (demo mode)."""
+        return bool(self.kipps_api_key)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
