@@ -144,6 +144,10 @@ uv run python -m scripts.kipps_setup workflow B <campaign-b-uuid> --sender-from 
 uv run python -m scripts.kipps_setup workflow C <campaign-c-uuid>   # once a calling number is connected
 ```
 
+Sample history for a demo: `uv run python -m scripts.seed_history` adds 28 orders (ids `DEMO-…`, phones
++91 90000 …) that go through the real order, buyer and courier code; their Kipps jobs are marked done, so nothing is
+sent.
+
 Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
 
 | Endpoint | Caller |
