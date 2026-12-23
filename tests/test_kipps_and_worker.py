@@ -25,21 +25,48 @@ def test_requests_carry_the_api_key_and_documented_bodies() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
+        if request.url.path == "/integrations/whatsapp-user/":
+            return httpx.Response(200, json=[{"whatsapp_number": "919000000009", "status": "active"}])
         return httpx.Response(200, json={"message": "Credentials are valid."})
 
     kipps = make_client(httpx.MockTransport(handler))
     assert kipps.check_credentials()
     kipps.upsert_contact({"phone_number": "+919876544459"})
-    kipps.send_template("+919876544459", "order_update_v1", ["Priya", "CI-1", "shipped"])
+    kipps.send_template("+919876544459", "order_update_en", ["Priya", "CI-1", "shipped"])
+    kipps.send_template("+919876544459", "order_update_hi", ["Priya", "CI-1", "shipped"])
     kipps.trigger_campaign("https://kipps.test/campaign/webhook/abc/inbound/", {"phone": "+919876544459"})
     assert all(r.headers["Authorization"] == "Api-Key secret-key" for r in seen)
     assert [r.url.path for r in seen] == [
-        "/test/", "/api/v1/contacts/contacts/", "/integrations/external/whatsapp/send-template/",
+        "/test/", "/api/v1/contacts/contacts/", "/integrations/whatsapp-user/",
+        "/integrations/whatsapp-agent/send-template/", "/integrations/whatsapp-agent/send-template/",
         "/campaign/webhook/abc/inbound/",
-    ]
-    body = json.loads(seen[2].content)
-    assert body == {"to": "+919876544459", "template_name": "order_update_v1",
-                    "parameters": ["Priya", "CI-1", "shipped"], "agent_uuid": "agent-1"}
+    ]  # the sending number is looked up once, then reused
+    body = json.loads(seen[3].content)
+    assert body == {"to": "+919876544459", "template_name": "order_update_en", "whatsapp_number": "919000000009",
+                    "parameters": {"body": ["Priya", "CI-1", "shipped"]}, "agent_uuid": "agent-1"}
+
+
+def test_send_template_uses_the_configured_number_without_a_lookup() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"result": {"delivery_status": "sent"}})
+
+    client = httpx.Client(base_url="https://kipps.test", transport=httpx.MockTransport(handler))
+    kipps = HttpKipps("k", "https://kipps.test", whatsapp_number="919000000001", client=client, sleep=lambda _: None)
+    kipps.send_template("+919876544459", "order_update_en", ["Priya", "CI-1", "shipped"])
+    assert [r.url.path for r in seen] == ["/integrations/whatsapp-agent/send-template/"]
+    assert json.loads(seen[0].content)["whatsapp_number"] == "919000000001"
+
+
+def test_send_template_fails_clearly_without_a_connected_number() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    kipps = make_client(httpx.MockTransport(handler))
+    with pytest.raises(KippsError, match="no connected WhatsApp number"):
+        kipps.send_template("+919876544459", "order_update_en", ["Priya", "CI-1", "shipped"])
 
 
 def test_upsert_patches_tags_when_kipps_ignored_them() -> None:

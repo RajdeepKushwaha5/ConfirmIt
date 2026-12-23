@@ -55,6 +55,17 @@ message.
 Workaround: I use a separate name per language (`cod_confirm_en`, `cod_confirm_hi`, and so on), set in
 [app/integrations/kipps_workflows.py](app/integrations/kipps_workflows.py).
 
+## 7. The documented send-template API fails with an API key
+
+`POST /integrations/external/whatsapp/send-template/` is the endpoint in the API schema, with `parameters` as a list.
+With an API key, a list gives `500 'list' object has no attribute 'items'`, and an object gives
+`500 User is not authenticated.` What works is `POST /integrations/whatsapp-agent/send-template/` with the sending
+`whatsapp_number` and the values grouped as `"parameters": {"body": [...]}`. That format isn't documented anywhere,
+so I found it by trial and error.
+
+Workaround: ConfirmIt uses the agent endpoint and looks up the connected number once (`send_template` in
+[app/integrations/kipps.py](app/integrations/kipps.py)).
+
 ## A few suggestions
 
 - `GET /integrations/whatsapp-user/` returns the number's Meta access token, the connection `code` and the

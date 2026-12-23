@@ -26,7 +26,8 @@ PAGES = {"/": "store.html", "/courier": "courier.html", "/dashboard": "dashboard
 
 def make_kipps(settings: Settings) -> KippsPort:
     if settings.kipps_live:
-        return HttpKipps(settings.kipps_api_key, settings.kipps_base_url, settings.kipps_agent_uuid)
+        return HttpKipps(settings.kipps_api_key, settings.kipps_base_url, settings.kipps_agent_uuid,
+                         whatsapp_number=settings.kipps_whatsapp_number)
     log.warning("KIPPS_API_KEY not set: demo mode, Kipps calls are recorded and shown on the dashboard")
     return RecordingKipps()
 

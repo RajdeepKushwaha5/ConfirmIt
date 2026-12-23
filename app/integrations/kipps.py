@@ -3,7 +3,9 @@
 Endpoints (from https://backend.kipps.ai/api/schema/?format=json, checked 18 Dec 2026):
 - POST /api/v1/contacts/contacts/            create or merge a contact by phone_number (tags, custom_fields)
 - POST <campaign webhook URL>                 API/Webhook trigger: starts one workflow run for the lead
-- POST /integrations/external/whatsapp/send-template/   one template message (to, template_name, parameters)
+- POST /integrations/whatsapp-agent/send-template/      one template message (to, template_name, whatsapp_number,
+                                              parameters {"body": [...]}); see send_template
+- GET  /integrations/whatsapp-user/           the connected WhatsApp number(s)
 - GET  /test/                                 credential check, no credits used
 Auth: header "Authorization: Api-Key <key>".
 """
@@ -73,8 +75,9 @@ class CircuitBreaker:
 class HttpKipps:
     def __init__(
         self, api_key: str, base_url: str, agent_uuid: str = "", client: httpx.Client | None = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] = time.sleep, whatsapp_number: str = "",
     ) -> None:
+        self._whatsapp_number = whatsapp_number
         self._client = client or httpx.Client(base_url=base_url, timeout=TIMEOUT_SECONDS)
         self._headers = {
             "Authorization": f"Api-Key {api_key}", "Content-Type": "application/json",
@@ -103,11 +106,27 @@ class HttpKipps:
         return self._request("POST", webhook_url, lead, f"trigger campaign for {mask(str(lead.get('phone', '')))}")
 
     def send_template(self, to: str, template_name: str, parameters: list[str]) -> dict[str, Any]:
-        body: dict[str, Any] = {"to": to, "template_name": template_name, "parameters": parameters}
+        """Tested live 23 Dec 2026: the documented /integrations/external/... endpoint returns 500 for an
+        API key, while the agent endpoint sends. It needs the sending number, and the body values grouped
+        under "body" (a plain list fails)."""
+        label = f"send {template_name} to {mask(to)}"
+        body: dict[str, Any] = {"to": to, "template_name": template_name, "parameters": {"body": parameters},
+                                "whatsapp_number": self._sender(label)}
         if self._agent_uuid:
             body["agent_uuid"] = self._agent_uuid
-        return self._request("POST", "/integrations/external/whatsapp/send-template/", body,
-                             f"send {template_name} to {mask(to)}")
+        return self._request("POST", "/integrations/whatsapp-agent/send-template/", body, label)
+
+    def _sender(self, label: str) -> str:
+        """The connected WhatsApp number that sends templates: from settings, else looked up once."""
+        if not self._whatsapp_number:
+            reply = self._request("GET", "/integrations/whatsapp-user/", None, "whatsapp number lookup")
+            data = reply.get("data")
+            numbers: list[Any] = data if isinstance(data, list) else []
+            found = [str(n["whatsapp_number"]) for n in numbers if isinstance(n, dict) and n.get("whatsapp_number")]
+            if not found:
+                raise KippsError(f"{label}: no connected WhatsApp number in Kipps", retryable=False)
+            self._whatsapp_number = found[0]
+        return self._whatsapp_number
 
     def _request(self, method: str, url: str, body: dict[str, Any] | None, label: str) -> dict[str, Any]:
         if not self.breaker.allow():

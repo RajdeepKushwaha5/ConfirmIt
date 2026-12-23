@@ -82,7 +82,7 @@ sequenceDiagram
 |---|---|
 | ![Campaign A](docs/kipps/campaign-a-workflow.png) | ![Campaign B](docs/kipps/campaign-b-workflow.png) |
 
-**Found while building:** six reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
+**Found while building:** seven reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
 
 ## Engineering
 
