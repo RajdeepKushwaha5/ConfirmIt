@@ -224,3 +224,88 @@ def test_status_update_uses_the_template_for_the_buyers_language(
     sends = [p for name, p in kipps.calls if name == "send_template"]
     assert [s["template_name"] for s in sends] == ["order_update_hi"]
     assert sends[0]["parameters"][2] == "भेज दिया गया"
+
+
+def _run_reminder(factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps, band: str,
+                  confirm_first: bool = False) -> list[tuple[str, dict[str, object]]]:
+    from app.services.actions import apply_action
+
+    with factory() as session:
+        order, _ = create_order(session, new_order(language="hi"), settings)
+        order.risk_band = band
+        if confirm_first:
+            apply_action(session, order, "confirm", {}, "customer")
+        session.commit()
+        for job in session.scalars(select(Job).where(Job.kind == state.CONFIRM_REMINDER)):
+            job.run_at = job.created_at
+        session.commit()
+    run_due_jobs(factory, kipps, settings)
+    run_due_jobs(factory, kipps, settings)  # a queued call runs on the next pass
+    return [(name, p) for name, p in kipps.calls if name in ("send_template", "trigger_campaign")]
+
+
+def test_reminder_sends_the_template_in_the_buyers_language(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    calls = _run_reminder(factory, settings, kipps, "low")
+    reminders = [p for name, p in calls if name == "send_template"]
+    assert [r["template_name"] for r in reminders] == ["cod_reminder_hi"]
+    assert reminders[0]["parameters"] == ["Priya", "CI-1001", "799"]
+
+
+def test_reminder_is_skipped_once_the_buyer_answered(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    calls = _run_reminder(factory, settings, kipps, "low", confirm_first=True)
+    assert not [p for name, p in calls if name == "send_template"]
+
+
+def test_high_risk_reminder_also_starts_the_call_campaign_when_one_is_set(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    with_call = settings.model_copy(update={"kipps_call_webhook_url": "https://kipps.test/campaign/webhook/c/in/"})
+    calls = _run_reminder(factory, with_call, kipps, "high")
+    triggers = [p for name, p in calls if name == "trigger_campaign"]
+    assert triggers[-1]["webhook_url"] == "https://kipps.test/campaign/webhook/c/in/"
+
+
+def test_high_risk_reminder_does_not_call_without_a_call_campaign(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    calls = _run_reminder(factory, settings, kipps, "high")
+    assert [name for name, _ in calls].count("trigger_campaign") == 1  # only Campaign A, at order time
+
+
+@pytest.mark.parametrize("language", ["en", "hi"])
+def test_direct_mode_sends_the_confirmation_template_instead_of_starting_campaign_a(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps, language: str,
+) -> None:
+    direct = settings.model_copy(update={"kipps_send_mode": "direct"})
+    with factory() as session:
+        create_order(session, new_order(language=language), direct)
+        session.commit()
+    run_due_jobs(factory, kipps, direct)
+    names = [name for name, _ in kipps.calls]
+    assert "trigger_campaign" not in names
+    send = next(p for name, p in kipps.calls if name == "send_template")
+    assert send["template_name"] == f"cod_confirm_{language}"
+    assert send["parameters"][:3] == ["Priya", "CI-1001", "799"] and len(send["parameters"]) == 5
+
+
+def test_direct_mode_sends_the_rescue_template_after_a_failed_delivery(
+    factory: sessionmaker[Session], settings: Settings, kipps: RecordingKipps,
+) -> None:
+    from app.services.actions import apply_action
+    from app.services.courier import apply_courier_event
+
+    direct = settings.model_copy(update={"kipps_send_mode": "direct"})
+    with factory() as session:
+        order, _ = create_order(session, new_order(), direct)
+        apply_action(session, order, "confirm", {}, "customer")
+        apply_courier_event(session, direct, order.order_id, "shipped", event_id="s-1")
+        apply_courier_event(session, direct, order.order_id, "ndr", reason="buyer not at home", event_id="n-1")
+        session.commit()
+    run_due_jobs(factory, kipps, direct)
+    rescue = [p for name, p in kipps.calls if name == "send_template" and p["template_name"].startswith("ndr_rescue")]
+    assert rescue and rescue[0]["template_name"] == "ndr_rescue_en"
+    assert rescue[0]["parameters"] == ["Priya", "CI-1001", "buyer not at home"]

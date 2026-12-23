@@ -17,6 +17,7 @@ from app.db import utcnow
 from app.models import Order
 from app.services.state import (
     CONFIRM_DEADLINE,
+    CONFIRM_REMINDER,
     SYNC_CONTACT,
     TRIGGER_CONFIRM,
     add_tags,
@@ -115,5 +116,8 @@ def _start_flow(session: Session, order: Order, settings: Settings) -> None:
         enqueue(session, SYNC_CONTACT, order)
     else:
         enqueue(session, TRIGGER_CONFIRM, order)
+        if settings.confirm_reminder_minutes < settings.confirm_deadline_minutes:
+            remind_at = utcnow() + timedelta(minutes=settings.confirm_reminder_minutes)
+            enqueue(session, CONFIRM_REMINDER, order, run_at=remind_at)
     deadline = utcnow() + timedelta(minutes=settings.confirm_deadline_minutes)
     enqueue(session, CONFIRM_DEADLINE, order, run_at=deadline)

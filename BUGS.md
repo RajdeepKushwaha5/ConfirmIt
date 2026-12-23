@@ -66,10 +66,23 @@ so I found it by trial and error.
 Workaround: ConfirmIt uses the agent endpoint and looks up the connected number once (`send_template` in
 [app/integrations/kipps.py](app/integrations/kipps.py)).
 
+## 8. Campaign leads from the webhook trigger never start
+
+On 23 Dec, every lead sent to a workflow campaign's API/Webhook trigger was accepted (`{"status": "accepted"}`) and
+shows up in the campaign's audience, but stays "Not Started" (`/campaign/leads/{uuid}/workflow-status/` returns
+`not_started` with no nodes) while the campaign is active. Restarting, pausing and resuming, saving the workflow from
+the UI, and even a brand-new campaign with just a trigger and a router gave the same result. On 19 Dec the same setup
+ran leads straight away.
+
+Workaround: `KIPPS_SEND_MODE=direct` makes the backend send the campaign's first template itself through the
+send-template API, with the same Contact values, so buyers still get the message and reply to the same AI agent.
+
 ## A few suggestions
 
 - `GET /integrations/whatsapp-user/` returns the number's Meta access token, the connection `code` and the
   `whatsapp_webhook_token` in plain text. If an API key leaks, these leak with it, so masking them would help.
+- Workflows have no wait or delay step, so a reminder can only follow a message seconds later. A "wait N minutes"
+  step would let follow-ups live in the workflow instead of the backend.
 - Calls from Kipps to my server (API functions and the voice end-of-call webhook) aren't signed, so I had to put a
   secret in the URL path. A signature header, like Shopify's HMAC header, would be better.
 - The plans page says the first WhatsApp number is free for the first month, but my wallet shows a 999-credit

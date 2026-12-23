@@ -5,6 +5,7 @@
     uv run python -m scripts.kipps_setup workflow A <campaign-uuid>  # check, then save Campaign A's graph
     uv run python -m scripts.kipps_setup workflow B <uuid> --sender-from <A-uuid>  # Campaign B, same number
     uv run python -m scripts.kipps_setup workflow A <uuid> --dry-run # only run Kipps' workflow check
+    uv run python -m scripts.kipps_setup workflow C <uuid>           # Hindi call campaign (needs a calling number)
 
 Reads KIPPS_API_KEY from .env. Never prints the key.
 """
@@ -19,6 +20,7 @@ import httpx
 from app.config import get_settings
 from app.integrations.kipps_workflows import (
     alert_components_of,
+    call_graph,
     confirmation_graph,
     render,
     rescue_graph,
@@ -35,7 +37,7 @@ FIELDS: list[tuple[str, str, list[str] | None]] = [
     ("stage_updated_at", "text", None), ("last_event", "text", None), ("ndr_reason", "text", None),
     ("ndr_attempt", "number", None), ("handoff_summary", "text", None),
 ]
-GRAPHS = {"A": confirmation_graph, "B": rescue_graph}
+GRAPHS = {"A": confirmation_graph, "B": rescue_graph, "C": call_graph}
 
 
 def client() -> httpx.Client:

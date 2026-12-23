@@ -26,7 +26,7 @@ the buyer asks, which is too late.
 | Moment | What happens |
 |---|---|
 | **COD order placed** | Risk is scored with a written reason for every point. The buyer gets a WhatsApp template in English or Hindi: **[Confirm order] [Change address] [Cancel order]**. |
-| **No reply** | If the order is *still* awaiting confirmation (read live from the Contact), a reminder goes out. Still nothing and high risk: an **automated Hindi call** reads the order back and records confirm / cancel. Otherwise the seller's team is alerted. |
+| **No reply** | If the order is *still* awaiting confirmation after 30 minutes, a reminder goes out in the buyer's language. For a high-risk order the backend also starts the call campaign: an **automated Hindi call** reads the order back and records confirm / cancel. An unanswered call alerts the seller's team. |
 | **Deadline passes** | High risk: **on hold** + seller alert. Low risk: ships with a "you can still cancel" note. |
 | **Delivery fails** | The courier's failure event starts the rescue campaign: **[Choose new date] [Fix address] [I didn't get a call]**. A new date books a re-attempt; a disputed attempt goes to a person with a summary; the 3rd failure is logged as a return. |
 | **Free questions** | "Where is my order?", "can I pay by UPI?", a Hindi voice note: the WhatsApp AI agent answers from our order data (after an ownership check) and from the store's policy knowledge base. |
@@ -41,8 +41,9 @@ deliveries rescued and then delivered) × the configured cost of one return (₹
 
 **Division of work.** Kipps owns every conversation: templates, buttons, AI replies, calls, inbox, handoff. The
 backend owns the facts and the clock: order state, risk, timers, retries, idempotency, integrations. **The Kipps
-Contact is the shared state:** the backend writes `order_stage` on every change, and the Kipps workflow routers read it
-live, so a buyer who already answered the AI agent never gets a reminder or a call.
+Contact is the shared state:** the backend writes `order_stage` on every change, so the AI agent and the team always
+see where the order stands. Kipps workflows have no wait step, so a campaign never sends a second message right after
+the first; the backend times the reminder and the call, and skips both for a buyer who already answered.
 
 ```mermaid
 sequenceDiagram
@@ -60,7 +61,7 @@ sequenceDiagram
   Backend->>Backend: ownership check, stage = confirmed, audit row
   Backend-->>Kipps: reply text (EN/HI)
   Backend->>Kipps: Contact order_stage = confirmed
-  Note over Kipps: "Still awaiting confirmation?" router: false → no reminder, no call
+  Note over Backend: reminder job at 30 min: order already confirmed → skipped, no reminder, no call
 ```
 
 ## How we used Kipps.AI
@@ -68,21 +69,22 @@ sequenceDiagram
 | Kipps feature | How ConfirmIt uses it |
 |---|---|
 | **Contacts API + 14 custom fields** | Every order is a Contact: `order_id`, `order_amount`, `items_summary`, `pincode`, `address_short`, `risk_score`, `risk_reasons`, `order_stage` (single-select of 14 stages), `language`, `stage_updated_at`, `last_event`, `ndr_reason`, `ndr_attempt`, `handoff_summary`. Tags: `cod`, `risk-low/medium/high`, `high-value`, `ndr-open`, `rescued`, `fake-attempt`, `second-failure`. Updated on every stage change. |
-| **Workflow campaign A: COD confirmation** (12 nodes, 22 edges) | API/Webhook trigger (field mapping) → Router *language* → Template *confirm (EN/HI)* → Router *still awaiting?* → Router *language* → Template *reminder (EN/HI)* → Router *still awaiting?* → Router *risk ≥ 60* → **Phone call** (Hindi voice agent) or **WhatsApp notification** to the seller team. Every failed send or unanswered call also alerts the team. |
-| **Workflow campaign B: delivery rescue** (7 nodes, 13 edges) | Webhook trigger → Router *language* → Template *rescue options (EN/HI)* → Router *still undelivered?* → Hindi rescue call / team alert. |
-| **Workflows as code** | Both graphs are defined in [`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py), validated by Kipps' `workflow/check` endpoint, and saved by [`scripts/kipps_setup.py`](scripts/kipps_setup.py). Re-running keeps settings chosen in the UI (templates, numbers). Unit tests check every edge uses a real Kipps output and every node is reachable. |
+| **Workflow campaign A: COD confirmation** | API/Webhook trigger (field mapping) → Router *language* → Template *confirm (EN/HI)*; a failed send → **WhatsApp notification** to the seller team. |
+| **Workflow campaign B: delivery rescue** | Webhook trigger → Router *language* → Template *rescue options (EN/HI)*; a failed send → team alert. |
+| **Workflow campaign C: Hindi call** | Webhook trigger → **Phone call** (Hindi voice agent); no answer, voicemail or a cut call → team alert. Started by the backend for an unconfirmed high-risk order. Needs a calling number in Kipps, so it is off until `KIPPS_CALL_WEBHOOK_URL` is set. |
+| **Workflows as code** | All three graphs are defined in [`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py), validated by Kipps' `workflow/check` endpoint, and saved by [`scripts/kipps_setup.py`](scripts/kipps_setup.py). Re-running keeps settings chosen in the UI (templates, numbers). Unit tests check every edge uses a real Kipps output and every node is reachable. |
 | **WhatsApp templates** (Utility, EN + HI) | `cod_confirm`, `cod_reminder`, `ndr_rescue`, `order_update` in `_en` and `_hi`, plus `seller_alert_en`, with quick-reply buttons ([texts](kipps/templates.md)). One name per language, because Kipps picks templates by name only ([BUGS.md](BUGS.md) #6). Workflow steps fill `{{1}}`, `{{2}}` … from Contact fields. |
 | **WhatsApp AI agent** | Bilingual instructions for every button and question; voice notes on; **API functions** `order_action` and `get_order_status` call our backend; built-in **Assign to Human Agent** for handoff. |
 | **Knowledge base** | "Desi Threads store policies" (COD, UPI, delivery times, failed deliveries, returns) attached to the agent ([text](kipps/knowledge-base.md)). |
 | **Hindi voice agent** | Welcome message and instructions use `{{first_name}}`, `{{order_id}}`, `{{order_amount}}`, `{{items_summary}}`, `{{address_short}}` from the Contact; Hindi speech recognition; end-of-call webhook → `/kipps/{token}/call-ended`, which applies confirm / cancel. |
-| **Send-template API** | One-off status updates in the buyer's language (`order_update_en` / `order_update_hi`): shipped, out for delivery. |
+| **Send-template API** | Timed and one-off messages in the buyer's language: the reminder (`cod_reminder_*`) and status updates (`order_update_*`: shipped, out for delivery). With `KIPPS_SEND_MODE=direct` the backend also sends the first confirmation and rescue templates itself, in case Kipps' campaign runner is not processing webhook leads ([BUGS.md](BUGS.md) #8). |
 | **Inbox** | Handed-off chats arrive in manual mode with the AI-written summary on the Contact. |
 
 | Campaign A in Kipps | Campaign B in Kipps |
 |---|---|
 | ![Campaign A](docs/kipps/campaign-a-workflow.png) | ![Campaign B](docs/kipps/campaign-b-workflow.png) |
 
-**Found while building:** seven reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
+**Found while building:** eight reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
 
 ## Engineering
 
@@ -139,6 +141,7 @@ uv run python -m scripts.kipps_setup fields
 uv run python -m scripts.kipps_setup campaign ConfirmIt-B-delivery-rescue
 uv run python -m scripts.kipps_setup workflow A <campaign-a-uuid>
 uv run python -m scripts.kipps_setup workflow B <campaign-b-uuid> --sender-from <campaign-a-uuid>
+uv run python -m scripts.kipps_setup workflow C <campaign-c-uuid>   # once a calling number is connected
 ```
 
 Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
@@ -156,7 +159,8 @@ Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
 ## What a real launch also needs
 
 - A real courier integration in place of the simulator (the courier webhook is already signed and idempotent).
-- Calls only from registered caller IDs, and WhatsApp business verification for higher messaging limits.
+- A calling number in Kipps for Campaign C (Kipps sells Indian numbers at 500 credits a month), calls only from
+  registered caller IDs, and WhatsApp business verification for higher messaging limits.
 - Postgres in place of SQLite (same code; set `DATABASE_URL`).
 
 ## License

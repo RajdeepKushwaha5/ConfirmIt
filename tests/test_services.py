@@ -27,7 +27,8 @@ def test_cod_order_with_consent_awaits_confirmation_and_queues_the_flow(session:
     assert order.stage == "awaiting_confirmation"
     assert order.phone == "+919876544459"
     assert set(order.tags) >= {"cod", "risk-medium"} or set(order.tags) >= {"cod", "risk-low"}
-    assert jobs(session, order) == [state.SYNC_CONTACT, state.TRIGGER_CONFIRM, state.CONFIRM_DEADLINE]
+    assert jobs(session, order) == [state.SYNC_CONTACT, state.TRIGGER_CONFIRM, state.CONFIRM_REMINDER,
+                                    state.CONFIRM_DEADLINE]
     audit = session.scalars(select(AuditEvent).where(AuditEvent.order_pk == order.id)).all()
     assert [(a.from_stage, a.to_stage) for a in audit] == [("placed", "awaiting_confirmation")]
 
@@ -245,3 +246,21 @@ def test_move_rejects_illegal_transitions(session: Session, settings: Settings) 
 
     with pytest.raises(IllegalTransitionError):
         state.move(session, order, Stage.DELIVERED, "skip ahead", "system")
+
+
+def test_reminder_is_scheduled_before_the_deadline(session: Session, settings: Settings) -> None:
+    create_order(session, new_order(), settings)
+    session.commit()
+    reminder = session.scalar(select(Job).where(Job.kind == state.CONFIRM_REMINDER))
+    deadline = session.scalar(select(Job).where(Job.kind == state.CONFIRM_DEADLINE))
+    assert reminder is not None and deadline is not None
+    assert utcnow() + timedelta(minutes=settings.confirm_reminder_minutes - 1) < reminder.run_at < deadline.run_at
+
+
+def test_no_reminder_without_consent_or_after_the_deadline(session: Session, settings: Settings) -> None:
+    order, _ = create_order(session, new_order(consent=False), settings)
+    late = settings.model_copy(update={"confirm_reminder_minutes": settings.confirm_deadline_minutes})
+    other, _ = create_order(session, new_order(order_id="CI-1002", phone="9876544460"), late)
+    session.commit()
+    assert state.CONFIRM_REMINDER not in jobs(session, order)
+    assert state.CONFIRM_REMINDER not in jobs(session, other)

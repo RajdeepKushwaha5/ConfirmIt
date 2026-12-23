@@ -6,6 +6,7 @@ from app.integrations.kipps_workflows import (
     CALL_UNANSWERED,
     Edge,
     Node,
+    call_graph,
     confirmation_graph,
     render,
     rescue_graph,
@@ -21,7 +22,7 @@ HANDLES = {
 Graph = Callable[[], tuple[list[Node], list[Edge]]]
 
 
-@pytest.mark.parametrize("graph", [confirmation_graph, rescue_graph])
+@pytest.mark.parametrize("graph", [confirmation_graph, rescue_graph, call_graph])
 def test_every_edge_uses_a_real_kipps_handle_and_every_node_is_reachable(graph: Graph) -> None:
     nodes, edges = graph()
     types = {n.id: n.type for n in nodes}
@@ -42,13 +43,20 @@ def test_replied_leads_are_left_to_the_ai_agent() -> None:
     assert not [e for e in edges if e.handle == "replied"]
 
 
-def test_reminder_and_call_are_gated_on_the_live_stage() -> None:
-    nodes, edges = confirmation_graph()
-    by_id = {n.id: n for n in nodes}
-    assert by_id["dndnode_10"].settings == {
-        "contactField": "order_stage", "operator": "equals", "value": "awaiting_confirmation"}
-    assert Edge("dndnode_7", "true", "dndnode_8") in edges
-    assert by_id["dndnode_7"].settings["operator"] == "greater_than_or_equal"
+@pytest.mark.parametrize("graph", [confirmation_graph, rescue_graph])
+def test_no_step_follows_a_delivered_message(graph: Graph) -> None:
+    """Kipps workflows have no wait step: anything after "delivered" would run seconds later, before the buyer
+    could answer. Reminders and calls are timed by the backend instead."""
+    nodes, edges = graph()
+    types = {n.id: n.type for n in nodes}
+    assert not [e for e in edges if types[e.source] == "whatsappNode" and e.handle != "failed"]
+    assert "callNode" not in types.values()
+
+
+def test_call_campaign_alerts_the_team_when_the_buyer_does_not_answer() -> None:
+    nodes, edges = call_graph()
+    assert [n.type for n in nodes] == ["apiTriggerNode", "callNode", "whatsappNotificationNode"]
+    assert {e.handle for e in edges if e.source == "dndnode_2"} == set(CALL_UNANSWERED)
 
 
 def test_render_keeps_ui_settings_and_drops_frozen_stage_mapping() -> None:
@@ -92,7 +100,7 @@ def test_trigger_mapping_matches_the_lead_payload(session, settings) -> None:  #
 
 
 def test_render_puts_the_voice_agent_on_every_call_step() -> None:
-    out = render(rescue_graph(), "c", voice_agent={"agentId": "v-1", "agentName": "Hindi call"})
+    out = render(call_graph(), "c", voice_agent={"agentId": "v-1", "agentName": "Hindi call"})
     calls = [n["data"] for n in out["nodes"] if n["type"] == "callNode"]
     assert calls and all(d["agentId"] == "v-1" for d in calls)
 
@@ -101,7 +109,6 @@ def test_template_steps_use_language_specific_names_and_contact_placeholders() -
     out = render(confirmation_graph(), "c", components={"cod_confirm_hi": [{"type": "BODY", "text": "नमस्ते {{1}}"}]})
     steps = {n["data"]["customName"]: n["data"] for n in out["nodes"] if n["type"] == "whatsappNode"}
     assert steps["Confirm order (English)"]["templateName"] == "cod_confirm_en"
-    assert steps["Reminder (Hindi)"]["templateName"] == "cod_reminder_hi"
     values = [p["value"] for p in steps["Confirm order (English)"]["parameters"]["BODY"]]
     assert values == ["{{first_name}}", "{{order_id}}", "{{order_amount}}", "{{items_summary}}", "{{address_short}}"]
     assert steps["Confirm order (Hindi)"]["components"][0]["text"] == "नमस्ते {{1}}"

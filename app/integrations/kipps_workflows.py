@@ -5,8 +5,8 @@ PATCH /campaign/campaigns/{uuid}/ after POST .../workflow/check/ finds no issue.
 Kipps UI (chosen template, voice agent, phone number) are kept from the saved workflow, so running the build
 again never wipes them.
 
-Routers read the live contact field. ConfirmIt keeps `order_stage` on the Contact up to date, so "Still awaiting
-confirmation?" skips the reminder and the call for a buyer who already answered the AI agent.
+Kipps workflows have no wait step, so a campaign never chains a second message after a delivered one; timed
+follow-ups (reminder, call) are scheduled by the backend, which knows whether the buyer already answered.
 Output handles (read from the Kipps canvas, 19 Dec 2026):
   apiTriggerNode: success | failed            routerNode: true | false
   whatsappNode: sent | delivered | replied | failed
@@ -70,55 +70,56 @@ def template_step(node_id: str, name: str, column: int, row: float, base: str, l
 
 
 def confirmation_graph() -> tuple[list[Node], list[Edge]]:
-    """Campaign A: confirm a new COD order, remind once, call high-risk buyers, alert the team otherwise."""
+    """Campaign A: confirm a new COD order in the buyer's language; alert the team if WhatsApp fails.
+
+    Kipps workflows have no wait step, so nothing follows a delivered message here: the buyer answers the
+    WhatsApp AI agent, and the backend sends the reminder (and starts Campaign C for a high-risk order) later.
+    """
     nodes = [
         Node("dndnode_1", "apiTriggerNode", "New COD order (ConfirmIt backend)", 0, 2,
              {"fieldMapping": TRIGGER_MAPPING}),
         router("dndnode_2", "Buyer language is Hindi?", 1, 2, "language", "equals", "hi"),
         template_step("dndnode_3", "Confirm order (English)", 2, 1, "cod_confirm", "en"),
         template_step("dndnode_4", "Confirm order (Hindi)", 2, 3, "cod_confirm", "hi"),
-        router("dndnode_10", "Still awaiting confirmation?", 3, 2, "order_stage", "equals", "awaiting_confirmation"),
-        router("dndnode_11", "Buyer language is Hindi? (reminder)", 4, 2, "language", "equals", "hi"),
-        template_step("dndnode_5", "Reminder (English)", 5, 1, "cod_reminder", "en"),
-        template_step("dndnode_6", "Reminder (Hindi)", 5, 3, "cod_reminder", "hi"),
-        router("dndnode_12", "Still awaiting after reminder?", 6, 2, "order_stage", "equals", "awaiting_confirmation"),
-        router("dndnode_7", "High risk (score 60+)?", 7, 2, "risk_score", "greater_than_or_equal", "60"),
-        Node("dndnode_8", "callNode", "Hindi confirmation call", 8, 1),
-        Node("dndnode_9", "whatsappNotificationNode", "Alert seller team", 8, 3.2),
+        Node("dndnode_9", "whatsappNotificationNode", "Alert seller team", 3, 2),
     ]
     edges = [
         Edge("dndnode_1", "success", "dndnode_2"),
         Edge("dndnode_2", "true", "dndnode_4"), Edge("dndnode_2", "false", "dndnode_3"),
-        Edge("dndnode_3", "delivered", "dndnode_10"), Edge("dndnode_4", "delivered", "dndnode_10"),
-        Edge("dndnode_10", "true", "dndnode_11"),
-        Edge("dndnode_11", "true", "dndnode_6"), Edge("dndnode_11", "false", "dndnode_5"),
-        Edge("dndnode_5", "delivered", "dndnode_12"), Edge("dndnode_6", "delivered", "dndnode_12"),
-        Edge("dndnode_12", "true", "dndnode_7"),
-        Edge("dndnode_7", "true", "dndnode_8"), Edge("dndnode_7", "false", "dndnode_9"),
-        *[Edge(t, "failed", "dndnode_9") for t in ("dndnode_3", "dndnode_4", "dndnode_5", "dndnode_6")],
-        *[Edge("dndnode_8", h, "dndnode_9") for h in CALL_UNANSWERED],
+        Edge("dndnode_3", "failed", "dndnode_9"), Edge("dndnode_4", "failed", "dndnode_9"),
     ]
     return nodes, edges
 
 
 def rescue_graph() -> tuple[list[Node], list[Edge]]:
-    """Campaign B: after a failed delivery, offer a new date / address fix; call if the buyer stays silent."""
+    """Campaign B: after a failed delivery, offer a new date or an address fix; alert the team if WhatsApp fails."""
     nodes = [
         Node("dndnode_1", "apiTriggerNode", "Delivery failed (courier NDR)", 0, 2, {"fieldMapping": TRIGGER_MAPPING}),
         router("dndnode_2", "Buyer language is Hindi?", 1, 2, "language", "equals", "hi"),
         template_step("dndnode_3", "Rescue options (English)", 2, 1, "ndr_rescue", "en"),
         template_step("dndnode_4", "Rescue options (Hindi)", 2, 3, "ndr_rescue", "hi"),
-        router("dndnode_5", "Still undelivered, no choice made?", 3, 2, "order_stage", "equals", "delivery_failed"),
-        Node("dndnode_6", "callNode", "Hindi rescue call", 4, 1),
-        Node("dndnode_7", "whatsappNotificationNode", "Alert seller team", 4, 3.2),
+        Node("dndnode_7", "whatsappNotificationNode", "Alert seller team", 3, 2),
     ]
     edges = [
         Edge("dndnode_1", "success", "dndnode_2"),
         Edge("dndnode_2", "true", "dndnode_4"), Edge("dndnode_2", "false", "dndnode_3"),
-        Edge("dndnode_3", "delivered", "dndnode_5"), Edge("dndnode_4", "delivered", "dndnode_5"),
-        Edge("dndnode_5", "true", "dndnode_6"),
         Edge("dndnode_3", "failed", "dndnode_7"), Edge("dndnode_4", "failed", "dndnode_7"),
-        *[Edge("dndnode_6", h, "dndnode_7") for h in CALL_UNANSWERED],
+    ]
+    return nodes, edges
+
+
+def call_graph() -> tuple[list[Node], list[Edge]]:
+    """Campaign C: the Hindi voice agent calls a high-risk buyer who has not answered on WhatsApp. Started by
+    the backend at reminder time. The call's outcome comes back through the end-of-call webhook."""
+    nodes = [
+        Node("dndnode_1", "apiTriggerNode", "Unconfirmed high-risk order (ConfirmIt backend)", 0, 2,
+             {"fieldMapping": TRIGGER_MAPPING}),
+        Node("dndnode_2", "callNode", "Hindi confirmation call", 1, 2),
+        Node("dndnode_3", "whatsappNotificationNode", "Alert seller team", 2, 2),
+    ]
+    edges = [
+        Edge("dndnode_1", "success", "dndnode_2"),
+        *[Edge("dndnode_2", h, "dndnode_3") for h in CALL_UNANSWERED],
     ]
     return nodes, edges
 

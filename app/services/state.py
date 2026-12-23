@@ -15,6 +15,8 @@ TRIGGER_CONFIRM = "kipps_trigger_confirm"
 TRIGGER_NDR = "kipps_trigger_ndr"
 SEND_UPDATE = "kipps_send_update"
 CONFIRM_DEADLINE = "confirm_deadline"
+CONFIRM_REMINDER = "confirm_reminder"  # still unconfirmed: WhatsApp reminder, and a call for high-risk orders
+TRIGGER_CALL = "kipps_trigger_call"
 NOTIFY_SELLER = "notify_seller"
 
 
