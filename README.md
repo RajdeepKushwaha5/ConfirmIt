@@ -5,6 +5,8 @@ from coming back.** It confirms every COD order before it ships, rescues failed 
 up, and hands a person the full story only when it must. Every order is a Kipps Contact moving through a visible
 pipeline, and the result is measured in rupees. Track: **Customer Support**.
 
+**Demo video (4:41):** https://youtu.be/f08_GhZX8mA
+
 ![Seller dashboard](docs/images/dashboard.png)
 
 ## The problem
@@ -163,6 +165,9 @@ Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
 
 ## What a real launch also needs
 
+- Meta billing on the store's WhatsApp Business account. The templates are approved, but Meta delivers messages that
+  ConfirmIt starts (confirmation, reminder, rescue offer) only once a payment method is set. In the demo the buyer
+  messages first through the "Confirm on WhatsApp" link after checkout, which needs no template.
 - A real courier integration in place of the simulator (the courier webhook is already signed and idempotent).
 - A calling number in Kipps for Campaign C (Kipps sells Indian numbers at 500 credits a month), calls only from
   registered caller IDs, and WhatsApp business verification for higher messaging limits.
