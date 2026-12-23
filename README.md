@@ -163,15 +163,17 @@ Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
 | `POST /kipps/{token}/call-ended` | Kipps voice agent: end-of-call webhook |
 | `GET /api/dashboard`, `/api/orders`, `/api/orders/{id}` | seller dashboard |
 
-## What a real launch also needs
+## Path to production
 
-- Meta billing on the store's WhatsApp Business account. The templates are approved, but Meta delivers messages that
-  ConfirmIt starts (confirmation, reminder, rescue offer) only once a payment method is set. In the demo the buyer
-  messages first through the "Confirm on WhatsApp" link after checkout, which needs no template.
-- A real courier integration in place of the simulator (the courier webhook is already signed and idempotent).
-- A calling number in Kipps for Campaign C (Kipps sells Indian numbers at 500 credits a month), calls only from
-  registered caller IDs, and WhatsApp business verification for higher messaging limits.
-- Postgres in place of SQLite (same code; set `DATABASE_URL`).
+Everything above runs today. Going live is configuration, not new code:
+
+- **Meta billing** on the store's WhatsApp Business account, so Meta delivers the messages ConfirmIt starts (the
+  templates are already approved). Until then the buyer starts the chat through the "Confirm on WhatsApp" link, as in
+  the demo.
+- **A Kipps calling number** to switch on Campaign C, so the Hindi voice agent dials the buyer instead of running in
+  the browser.
+- **A real courier feed** in place of the simulator. The courier webhook is already signed and idempotent.
+- **Postgres** in place of SQLite: set `DATABASE_URL`, same code.
 
 ## License
 
