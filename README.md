@@ -89,6 +89,40 @@ sequenceDiagram
 
 **Found while building:** eight reproducible Kipps issues with workarounds, in [BUGS.md](BUGS.md).
 
+
+## Live run: proof it works
+
+Real runs on 23 Dec 2026 against Kipps and WhatsApp, recorded in the [demo video](https://youtu.be/f08_GhZX8mA).
+Times are IST. In this run the buyer starts the chat with the "Confirm on WhatsApp" link after checkout (see
+[Path to production](#path-to-production) for why).
+
+| Order | What happened | Where it shows |
+|---|---|---|
+| CI-50941, ₹6,499 lehenga, COD | Risk **85 (high)** with four written reasons; Kipps contact written with 14 custom fields and tags | Store and Kipps Contacts, video 0:12 and 1:04 |
+| CI-50941 | 4:39 pm: the buyer writes "मेरा ऑर्डर CI-50941 कन्फ़र्म करें"; the Kipps agent calls `order_action`, the backend asks for the last 4 digits, then confirms. The dashboard flips live | WhatsApp, video 1:23 |
+| CI-50941 | 4:40 pm: courier failed attempt (simulator). The buyer asks where the order is; the agent explains and books a new date, **24 Dec**. Stage: rescue scheduled | WhatsApp, video 2:51 |
+| CI-50941 | 4:42 pm: "the courier never called, I want a person". `order_action` (handoff), `assign_to_human_agent` and `notify_team_on_whatsapp` all succeed; the chat moves to the Kipps Inbox and the seller team gets a WhatsApp alert | Kipps Inbox, video 3:32 |
+| CI-29377, ₹2,398, COD | 4:54 pm: the Hindi Kipps voice agent reads the order; the buyer says "haan"; `record_decision` confirms it, then `end_call`. The transcript is stored on the order | `/call` page, video 1:50 |
+
+| Hindi confirmation on WhatsApp | Rescue: a new delivery date in the same chat |
+|---|---|
+| ![WhatsApp confirmation](docs/images/whatsapp-confirm.png) | ![WhatsApp rescue](docs/images/whatsapp-rescue.png) |
+
+| Dispute handed to a person (Kipps Inbox, function calls) | Hindi voice call: confirmed by voice |
+|---|---|
+| ![Kipps Inbox handoff](docs/images/kipps-inbox-handoff.png) | ![Voice call confirmed](docs/images/voice-call-confirmed.png) |
+
+## Judging criteria: where to find the evidence
+
+| Criterion | Evidence |
+|---|---|
+| **Problem clarity** | [The problem](#the-problem) with Meesho's own IPO-filing numbers; video 0:12 to 0:43 |
+| **Workflow depth and logic** | 14-stage state machine ([`app/core/stages.py`](app/core/stages.py)), timed reminder and deadline jobs ([`app/worker.py`](app/worker.py), [`app/services/deadline.py`](app/services/deadline.py)), campaigns as code ([`app/integrations/kipps_workflows.py`](app/integrations/kipps_workflows.py)); confirm, rescue and dispute on one order in the [live run](#live-run-proof-it-works) |
+| **WhatsApp-native experience** | Hindi and English templates with quick-reply buttons ([`kipps/templates.md`](kipps/templates.md)); the agent answers in the buyer's language and books changes in the chat; one-tap "Confirm on WhatsApp" link ([`app/api/intake.py`](app/api/intake.py)); video 1:23 and 2:51 |
+| **Technical feasibility** | Transactional outbox with retries, signed and idempotent webhooks, circuit breaker ([Engineering](#engineering)); 322 tests, 96% coverage, CI with lint, strict types and a secret scan; eight Kipps issues with workarounds in [BUGS.md](BUGS.md) |
+| **Escalation design** | Ownership check before any change; dispute or "talk to a person" writes a summary, moves the order to "needs a person", calls Assign to Human Agent and alerts the seller team on WhatsApp ([`app/services/actions.py`](app/services/actions.py), [`kipps/whatsapp-agent.md`](kipps/whatsapp-agent.md)); high-risk orders go on hold at the deadline; video 3:32 |
+| **Voice (bonus)** | Hindi Kipps voice agent with `record_decision`, WhatsApp Message and End Call ([`kipps/voice-agent.md`](kipps/voice-agent.md)); web embed on [`web/call.html`](web/call.html); call transcripts kept by [`app/api/kipps_callbacks.py`](app/api/kipps_callbacks.py); video 1:50 |
+
 ## Engineering
 
 - **Order state machine.** 14 stages, an explicit table of allowed moves; an illegal move is refused. Every move writes
@@ -125,6 +159,27 @@ scripts/         kipps_setup.py: custom fields, campaigns, workflows from code
 tests/           unit, contract and end-to-end tests
 ```
 
+
+## Decisions and trade-offs
+
+- **The backend times the follow-ups, not the campaign.** Kipps workflows have no wait step, so a reminder chained
+  after "delivered" would go out seconds later. The backend schedules the reminder and the deadline as jobs and skips
+  them when the buyer has already answered. Downside: the timing logic lives outside Kipps.
+- **Ownership is proven with the last 4 digits.** Kipps does not pass the sender's number to API functions
+  ([BUGS.md](BUGS.md) #2), so a backend cannot tell who wrote "confirm my order". ConfirmIt asks for the last 4 digits
+  of the order's phone before changing anything. Downside: one extra message for the buyer.
+- **A transactional outbox instead of calling Kipps directly.** Every Kipps call is a job written in the same
+  transaction as the stage change, so nothing is sent for a change that failed and nothing is lost on a restart.
+  Downside: a few seconds of delay and a worker to run.
+- **Campaigns defined as code.** The graphs live in Python, are checked by Kipps' workflow API and saved by a script,
+  so the setup is reviewable and repeatable. Downside: settings that only exist in the Kipps UI (template choice,
+  numbers) have to be preserved on every save, which the script does.
+- **SQLite now, Postgres by configuration.** SQLAlchemy keeps the code the same; SQLite makes the demo run with one
+  command. Downside: one writer at a time, fine for a single store.
+- **A buyer-first link while Meta billing is pending.** Meta delivers messages that a business starts only once a
+  payment method is set. A "Confirm on WhatsApp" link lets the buyer start the chat, which needs no paid template, so
+  the whole flow still runs on real WhatsApp.
+
 ## Run it
 
 ```bash
@@ -147,9 +202,29 @@ uv run python -m scripts.kipps_setup workflow B <campaign-b-uuid> --sender-from 
 uv run python -m scripts.kipps_setup workflow C <campaign-c-uuid>   # once a calling number is connected
 ```
 
-Sample history for a demo: `uv run python -m scripts.seed_history` adds 28 orders (ids `DEMO-…`, phones
-+91 90000 …) that go through the real order, buyer and courier code; their Kipps jobs are marked done, so nothing is
-sent.
+### Configuration
+
+Copy `.env.example` to `.env`. Without a Kipps key the app runs in demo mode: every Kipps call is recorded on the
+dashboard instead of being sent, so nothing else is required to try it.
+
+| Setting | Required | What it does |
+|---|---|---|
+| `KIPPS_API_KEY` | for live Kipps | Kipps developer key; empty means demo mode |
+| `KIPPS_CALLBACK_TOKEN` | for live Kipps | Long random path segment Kipps uses to call `/kipps/<token>/action`, `/lookup`, `/call-ended` |
+| `KIPPS_CONFIRM_WEBHOOK_URL`, `KIPPS_NDR_WEBHOOK_URL` | for campaign mode | API/Webhook trigger URLs of Campaigns A and B |
+| `KIPPS_SEND_MODE` | optional | `campaign` (default) starts Campaigns A/B; `direct` makes the backend send the same templates itself |
+| `KIPPS_AGENT_UUID`, `KIPPS_WHATSAPP_NUMBER` | for live Kipps | WhatsApp agent and sender number for one-off templates (the number is looked up if empty) |
+| `STORE_WHATSAPP_NUMBER` | optional | Turns on the "Confirm on WhatsApp" link after checkout |
+| `KIPPS_VOICE_AGENT_ID`, `KIPPS_CALL_WEBHOOK_URL` | optional | Hindi voice agent; Campaign C (calls) is off while the URL is empty |
+| `SELLER_ALERT_NUMBERS` | optional | Seller team numbers for WhatsApp alerts |
+| `SHOPIFY_WEBHOOK_SECRET`, `COURIER_WEBHOOK_SECRET` | for those webhooks | HMAC secrets for Shopify orders and courier events |
+| `DATABASE_URL` | optional | SQLite by default; a Postgres URL in production |
+| `DEMO_MODE` | optional | Courier simulator, demo controls and the browser call page; turn off in production |
+| `CONFIRM_REMINDER_MINUTES`, `CONFIRM_DEADLINE_MINUTES` | optional | When the reminder goes out (30) and when an unconfirmed order is decided (120) |
+| `STORE_MEDIAN_AMOUNT`, `HANDOFF_AMOUNT`, `RTO_COST_RUPEES`, `MAX_DELIVERY_ATTEMPTS` | optional | Risk and escalation thresholds, and the cost used for "RTO loss prevented" |
+
+To add sample history to the dashboard: `uv run python -m scripts.seed_history` (28 orders with ids `DEMO-…`, run
+through the real code; nothing is sent).
 
 Checks: `uv run pytest --cov=app` · `uv run ruff check .` · `uv run mypy`
 
