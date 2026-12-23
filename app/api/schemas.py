@@ -24,6 +24,7 @@ class OrderCreatedOut(BaseModel):
     risk_band: str
     risk_reasons: list[str]
     created: bool
+    whatsapp_url: str = ""  # click-to-chat link: the buyer confirms on WhatsApp in one tap
 
 
 class ActionIn(BaseModel):

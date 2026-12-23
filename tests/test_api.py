@@ -296,3 +296,20 @@ def test_call_ended_without_a_decision_still_keeps_the_summary(client: TestClien
     assert client.post(f"/kipps/{TOKEN}/call-ended", json=body).json() == {"ok": True, "applied": False}
     calls = client.get(f"/api/orders/{order_id}").json()["calls"]
     assert calls[0]["summary"] == "Customer was busy, asked to call later." and calls[0]["decision"] == ""
+
+
+def test_checkout_returns_a_confirm_on_whatsapp_link_in_the_buyers_language(
+    settings: Settings, kipps: RecordingKipps,
+) -> None:
+    app = create_app(settings.model_copy(update={"store_whatsapp_number": "919000000009"}), kipps=kipps,
+                     start_worker=False)
+    with TestClient(app) as c:
+        en = place(c)
+        hi = place(c, language="hi", phone="98765 44460")
+        assert en["whatsapp_url"] == f"https://wa.me/919000000009?text=Confirm%20my%20order%20{en['order_id']}"
+        assert str(hi["whatsapp_url"]).startswith("https://wa.me/919000000009?text=")
+        assert str(hi["order_id"]) in str(hi["whatsapp_url"])
+
+
+def test_no_whatsapp_link_without_a_store_number(client: TestClient) -> None:
+    assert place(client)["whatsapp_url"] == ""

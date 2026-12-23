@@ -3,6 +3,7 @@
 import json
 import secrets
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -22,9 +23,22 @@ SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 COD_GATEWAY = "Cash on Delivery (COD)"
 
 
-def _created(order: Order, created: bool) -> OrderCreatedOut:
+CONFIRM_TEXT = {"en": "Confirm my order {}", "hi": "मेरा ऑर्डर {} कन्फ़र्म करें"}
+
+
+def whatsapp_url(order: Order, settings: Settings) -> str:
+    """wa.me link that opens WhatsApp with the confirmation already typed. A chat the buyer starts needs no
+    paid template, and the Kipps AI agent answers it."""
+    if not settings.store_whatsapp_number or order.payment != "cod" or order.consent_at is None:
+        return ""
+    text = CONFIRM_TEXT.get(order.language, CONFIRM_TEXT["en"]).format(order.order_id)
+    return f"https://wa.me/{settings.store_whatsapp_number}?text={quote(text)}"
+
+
+def _created(order: Order, created: bool, settings: Settings) -> OrderCreatedOut:
     return OrderCreatedOut(order_id=order.order_id, stage=order.stage, risk_score=order.risk_score,
-                           risk_band=order.risk_band, risk_reasons=order.risk_reasons, created=created)
+                           risk_band=order.risk_band, risk_reasons=order.risk_reasons, created=created,
+                           whatsapp_url=whatsapp_url(order, settings))
 
 
 def _save(session: Session, settings: Settings, new: NewOrder) -> OrderCreatedOut:
@@ -34,7 +48,7 @@ def _save(session: Session, settings: Settings, new: NewOrder) -> OrderCreatedOu
         session.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     session.commit()
-    return _created(order, created)
+    return _created(order, created, settings)
 
 
 @router.post("/api/store/orders", response_model=OrderCreatedOut, status_code=status.HTTP_201_CREATED)

@@ -29,8 +29,8 @@
           <div class="pic">SA</div><div><b>Silk Saree × 2</b><div class="muted">Banarasi weave</div></div>
           <div class="price">₹2,398</div>
         </div>
-        <div class="product" data-items="1 x Smartwatch Pro" data-amount="6499">
-          <div class="pic">SW</div><div><b>Smartwatch Pro</b><div class="muted">High-value item</div></div>
+        <div class="product" data-items="1 x Bridal Lehenga" data-amount="6499">
+          <div class="pic">LE</div><div><b>Bridal Lehenga</b><div class="muted">High-value item</div></div>
           <div class="price">₹6,499</div>
         </div>
       </div>
@@ -77,12 +77,13 @@ function describe(order, body) {
   const reasons = order.risk_reasons.length
     ? order.risk_reasons.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>no risk signals</li>";
   const next = body.payment !== "cod" ? "Prepaid: no confirmation needed."
-    : body.consent ? "A WhatsApp confirmation is on its way."
+    : body.consent ? "Confirm it on WhatsApp in one tap, or wait for our WhatsApp message."
     : "No consent given: no WhatsApp messages will be sent.";
   return `<b>Order ${esc(order.order_id)} placed.</b> ${pill(order.stage, order.stage.replaceAll("_", " "))}
     <div style="margin-top:8px">Risk ${esc(order.risk_score)} ${pill(order.risk_band, order.risk_band)}</div>
     <ul class="muted" style="margin:6px 0 0 18px;padding:0">${reasons}</ul>
-    <div class="muted" style="margin-top:8px">${esc(next)}</div>`;
+    <div class="muted" style="margin-top:8px">${esc(next)}</div>
+    ${order.whatsapp_url ? `<a class="btn" style="margin-top:14px" href="${esc(order.whatsapp_url)}" target="_blank" rel="noopener">Confirm on WhatsApp →</a>` : ""}`;
 }
 
 document.getElementById("checkout").addEventListener("submit", async (event) => {
