@@ -15,7 +15,7 @@ from app.api.deps import get_session, get_settings_dep, require_callback_token
 from app.api.schemas import ActionIn, ActionOut, LookupIn
 from app.config import Settings
 from app.core.phone import InvalidPhoneError, mask, normalise_in
-from app.models import Order
+from app.models import CallRecord, Order
 from app.services.actions import ActionError, apply_action, find_order
 
 log = logging.getLogger("confirmit.kipps_callbacks")
@@ -119,14 +119,57 @@ def _first(data: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+MAX_DEPTH = 4
+TRANSCRIPT_LIMIT = 4000
+
+
+def _deep(payload: Any, *keys: str, depth: int = 0) -> Any:
+    """The first value under any of keys, searching nested objects (Kipps' webhook shape varies by call type)."""
+    if not isinstance(payload, dict) or depth > MAX_DEPTH:
+        return None
+    for key in keys:
+        value = payload.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    for value in payload.values():
+        found = _deep(value, *keys, depth=depth + 1)
+        if found not in (None, "", [], {}):
+            return found
+    return None
+
+
+def _text(value: Any) -> str:
+    return str(value).strip() if isinstance(value, str | int) else ""
+
+
 def call_decision(payload: dict[str, Any]) -> tuple[str, str, str]:
-    """(order_id, phone, decision) from an end-of-call webhook. The voice agent is told to save
-    user_data.decision as confirm / cancel; we also read the custom fields it was called with."""
-    user = payload.get("user_data") or {}
-    fields = payload.get("custom_fields") or payload.get("dynamic_parameters") or {}
-    merged = {**fields, **user, **payload} if isinstance(user, dict) and isinstance(fields, dict) else payload
-    decision = _first(merged, "decision", "outcome").lower()
-    return _first(merged, "order_id"), _first(merged, "phone", "phone_number", "to_number"), decision
+    """(order_id, phone, decision) from an end-of-call webhook. The voice agent saves user_data.decision as
+    confirm / cancel; the order id and phone come from the placeholders the call was started with."""
+    decision = _text(_deep(payload, "decision", "outcome")).lower()
+    phone = _text(_deep(payload, "phone", "phone_number", "to_number"))
+    return _text(_deep(payload, "order_id")), phone, decision
+
+
+def _transcript(value: Any) -> str:
+    if isinstance(value, list):
+        lines = [f"{t.get('role', t.get('speaker', '?'))}: {t.get('content', t.get('text', ''))}"
+                 for t in value if isinstance(t, dict)]
+        value = "\n".join(lines)
+    return _text(value)[:TRANSCRIPT_LIMIT]
+
+
+def _keep_call(session: Session, payload: dict[str, Any], order_id: str, decision: str) -> None:
+    """Store the call's summary and transcript on the order, whether or not a decision was taken."""
+    order = session.scalar(select(Order).where(Order.order_id == order_id)) if order_id else None
+    if order is None:
+        return
+    duration = _deep(payload, "duration_seconds", "duration", "call_duration")
+    session.add(CallRecord(
+        order_pk=order.id, decision=decision if decision in ("confirm", "cancel") else "",
+        summary=_text(_deep(payload, "summary", "call_summary"))[:1000],
+        transcript=_transcript(_deep(payload, "transcript", "conversation")),
+        duration_seconds=int(duration) if isinstance(duration, int | float) else 0,
+    ))
 
 
 @router.post("/call-ended")
@@ -136,7 +179,11 @@ async def call_ended(token: str, request: Request, session: SessionDep, settings
         payload = await request.json()
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "expected JSON") from exc
-    order_id, phone, decision = call_decision(payload if isinstance(payload, dict) else {})
+    payload = payload if isinstance(payload, dict) else {}
+    log.info("call ended; payload keys: %s", sorted(payload)[:20])
+    order_id, phone, decision = call_decision(payload)
+    _keep_call(session, payload, order_id, decision)
+    session.commit()
     if decision not in ("confirm", "cancel") or not order_id or not phone:
         log.info("call ended without a usable decision for order %s", order_id or "?")
         return {"ok": True, "applied": False}

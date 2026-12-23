@@ -273,3 +273,26 @@ def test_call_page_is_off_outside_demo_mode_or_without_a_voice_agent(
         with TestClient(app) as c:
             order_id = place(c)["order_id"]
             assert c.get(f"/api/call/{order_id}").status_code == 404
+
+
+def test_call_ended_keeps_the_summary_and_transcript_on_the_order(client: TestClient) -> None:
+    order_id = place(client)["order_id"]
+    body = {
+        "call": {"id": "call-1", "duration": 42, "metadata": {"order_id": order_id, "phone_number": "+919876544459"}},
+        "summary": "Customer confirmed the kurta order and asked for evening delivery.",
+        "transcript": [{"role": "assistant", "content": "Namaste Priya ji"}, {"role": "user", "content": "haan"}],
+        "user_data": {"decision": "confirm"},
+    }
+    assert client.post(f"/kipps/{TOKEN}/call-ended", json=body).json()["applied"] is True
+    calls = client.get(f"/api/orders/{order_id}").json()["calls"]
+    assert calls[0]["summary"].startswith("Customer confirmed")
+    assert "user: haan" in calls[0]["transcript"] and calls[0]["decision"] == "confirm"
+    assert calls[0]["duration_seconds"] == 42
+
+
+def test_call_ended_without_a_decision_still_keeps_the_summary(client: TestClient) -> None:
+    order_id = place(client)["order_id"]
+    body = {"order_id": order_id, "call_summary": "Customer was busy, asked to call later."}
+    assert client.post(f"/kipps/{TOKEN}/call-ended", json=body).json() == {"ok": True, "applied": False}
+    calls = client.get(f"/api/orders/{order_id}").json()["calls"]
+    assert calls[0]["summary"] == "Customer was busy, asked to call later." and calls[0]["decision"] == ""

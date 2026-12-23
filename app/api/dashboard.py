@@ -13,7 +13,7 @@ from app.api.deps import get_session, get_settings_dep
 from app.config import Settings
 from app.core.phone import mask
 from app.integrations.kipps import RecordingKipps
-from app.models import AuditEvent, InboundEvent, Job, Order
+from app.models import AuditEvent, CallRecord, InboundEvent, Job, Order
 from app.services import state
 from app.services.actions import ActionError, apply_action
 from app.services.metrics import compute
@@ -93,12 +93,16 @@ def order_detail(order_id: str, session: SessionDep) -> dict[str, object]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "order not found")
     audit = session.scalars(select(AuditEvent).where(AuditEvent.order_pk == order.id).order_by(AuditEvent.id)).all()
     jobs = session.scalars(select(Job).where(Job.order_pk == order.id).order_by(Job.id)).all()
+    calls = session.scalars(
+        select(CallRecord).where(CallRecord.order_pk == order.id).order_by(CallRecord.id.desc())).all()
     return {
         **order_view(order),
         "audit": [{"from": a.from_stage, "to": a.to_stage, "cause": a.cause, "actor": a.actor,
                    "at": a.at.isoformat()} for a in audit],
         "jobs": [{"kind": j.kind, "status": j.status, "attempts": j.attempts, "run_at": j.run_at.isoformat(),
                   "last_error": j.last_error, "payload": json.loads(j.payload_json)} for j in jobs],
+        "calls": [{"decision": c.decision, "summary": c.summary, "transcript": c.transcript,
+                   "duration_seconds": c.duration_seconds, "at": c.at.isoformat()} for c in calls],
     }
 
 
@@ -154,7 +158,7 @@ def call_params(order_id: str, session: SessionDep, settings: SettingsDep) -> di
 def demo_reset(request: Request, session: SessionDep, settings: SettingsDep) -> dict[str, bool]:
     if not settings.demo_mode:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    for table in (Job, AuditEvent, InboundEvent, Order):
+    for table in (Job, AuditEvent, CallRecord, InboundEvent, Order):
         session.execute(delete(table))
     session.commit()
     kipps = request.app.state.kipps
