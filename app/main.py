@@ -21,7 +21,7 @@ from app.worker import run_due_jobs
 
 log = logging.getLogger("confirmit")
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-PAGES = {"/": "store.html", "/courier": "courier.html", "/dashboard": "dashboard.html"}
+PAGES = {"/": "store.html", "/courier": "courier.html", "/dashboard": "dashboard.html", "/call": "call.html"}
 
 
 def make_kipps(settings: Settings) -> KippsPort:

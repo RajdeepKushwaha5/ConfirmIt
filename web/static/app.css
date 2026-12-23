@@ -60,9 +60,9 @@ input, select, textarea { width: 100%; padding: 11px 14px; border: 1px solid var
 input:focus, select:focus { outline: none; border-color: var(--lime); box-shadow: 0 0 0 3px rgba(204, 243, 129, .15); }
 .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; font-size: 13px; color: var(--ink-2); }
 .check input { width: auto; margin-top: 3px; accent-color: var(--lime); }
-button { font: inherit; border: 0; border-radius: 999px; padding: 11px 20px; cursor: pointer; background: var(--ink);
-  color: #050505; font-weight: 700; transition: transform .15s, background .2s; }
-button:hover { transform: scale(1.03); background: var(--lime); }
+button, a.btn { font: inherit; border: 0; border-radius: 999px; padding: 11px 20px; cursor: pointer; background: var(--ink);
+  color: #050505; font-weight: 700; transition: transform .15s, background .2s; text-decoration: none; display: inline-block; }
+button:hover, a.btn:hover { transform: scale(1.03); background: var(--lime); }
 button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, .2); }
 button.ghost:hover { background: rgba(255, 255, 255, .06); }
 button.bad { background: var(--red); color: #050505; }

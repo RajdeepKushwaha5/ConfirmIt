@@ -76,7 +76,8 @@ sequenceDiagram
 | **WhatsApp templates** (Utility, EN + HI) | `cod_confirm`, `cod_reminder`, `ndr_rescue`, `order_update` in `_en` and `_hi`, plus `seller_alert_en`, with quick-reply buttons ([texts](kipps/templates.md)). One name per language, because Kipps picks templates by name only ([BUGS.md](BUGS.md) #6). Workflow steps fill `{{1}}`, `{{2}}` … from Contact fields. |
 | **WhatsApp AI agent** | Bilingual instructions for every button and question; voice notes on; **API functions** `order_action` and `get_order_status` call our backend; built-in **Assign to Human Agent** for handoff. |
 | **Knowledge base** | "Desi Threads store policies" (COD, UPI, delivery times, failed deliveries, returns) attached to the agent ([text](kipps/knowledge-base.md)). |
-| **Hindi voice agent** | Welcome message and instructions use `{{first_name}}`, `{{order_id}}`, `{{order_amount}}`, `{{items_summary}}`, `{{address_short}}` from the Contact; Hindi speech recognition; end-of-call webhook → `/kipps/{token}/call-ended`, which applies confirm / cancel. |
+| **Hindi voice agent** | Welcome message and instructions use `{{first_name}}`, `{{order_id}}`, `{{order_amount}}`, `{{items_summary}}`, `{{address_short}}` from the Contact; Hindi speech recognition; an **API function `record_decision`** that writes the buyer's yes / no to our backend during the call (`/action?channel=voice`, checked against the last 4 digits of the phone); end-of-call webhook → `/kipps/{token}/call-ended` as a second path. |
+| **Voice web embed** | The same agent embedded on ConfirmIt's `/call` page with the order passed as placeholders, so the Hindi call can be shown without a calling number. The dashboard's order detail links to it. |
 | **Send-template API** | Timed and one-off messages in the buyer's language: the reminder (`cod_reminder_*`) and status updates (`order_update_*`: shipped, out for delivery). With `KIPPS_SEND_MODE=direct` the backend also sends the first confirmation and rescue templates itself, in case Kipps' campaign runner is not processing webhook leads ([BUGS.md](BUGS.md) #8). |
 | **Inbox** | Handed-off chats arrive in manual mode with the AI-written summary on the Contact. |
 
@@ -131,7 +132,7 @@ uv run uvicorn app.main:create_app --factory --reload
 ```
 
 Or with Docker: `docker compose up --build`. Open <http://localhost:8000> (store), `/courier` (courier simulator) and
-`/dashboard` (seller dashboard). Kipps must reach the callbacks over HTTPS: deploy the image or run a tunnel
+`/dashboard` (seller dashboard) and `/call` (the Hindi voice agent in the browser, demo mode). Kipps must reach the callbacks over HTTPS: deploy the image or run a tunnel
 (`cloudflared tunnel --url http://localhost:8000`).
 
 Kipps setup from code:

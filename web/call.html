@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hindi confirmation call · ConfirmIt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="logo"><span class="mark">✓</span><span>Confirm<b>It</b></span> <span class="muted">· Hindi confirmation call</span></div>
+  <nav><a href="/">Store</a><a href="/courier">Courier</a><a href="/dashboard">Dashboard</a></nav>
+</header>
+<main>
+  <h1>Hindi confirmation call</h1>
+  <p class="sub">The Kipps.AI voice agent that Campaign C uses to call a high-risk buyer, here in the browser so it
+    needs no phone number. It reads the order from the Contact fields below, speaks Hindi, and records the buyer's
+    decision in ConfirmIt through its <code>record_decision</code> function.</p>
+  <div class="grid two">
+    <section class="card">
+      <h2>Order</h2>
+      <label for="order">Order awaiting confirmation</label>
+      <select id="order"></select>
+      <div id="summary" style="margin-top:16px"></div>
+      <h2 style="margin-top:24px">Stage, live</h2>
+      <div id="stage" class="row" style="margin-top:8px"></div>
+      <p class="muted" id="note" style="margin-top:12px">Say "haan" to confirm or "nahi" to cancel. The stage changes
+        here and on the dashboard as soon as the agent records it.</p>
+    </section>
+    <section class="card" style="display:flex;justify-content:center;align-items:flex-start">
+      <div id="agent" class="muted">Pick an order to load the voice agent.</div>
+    </section>
+  </div>
+</main>
+<script type="module">
+import { api, esc, pill, rupees, STAGE_LABEL } from "/static/app.js";
+
+const select = document.getElementById("order");
+let current = null;
+
+async function loadOrders() {
+  const orders = await api("/api/orders");
+  const open = orders.filter((o) => o.stage === "awaiting_confirmation" && !o.order_id.startsWith("DEMO-"));
+  const wanted = new URLSearchParams(location.search).get("order");
+  const list = open.length ? open : orders.slice(0, 10);
+  select.innerHTML = list.map((o) => `<option value="${esc(o.order_id)}">${esc(o.order_id)} · ${esc(o.first_name)} · ${rupees(o.amount)}</option>`).join("");
+  if (wanted && list.some((o) => o.order_id === wanted)) select.value = wanted;
+  if (select.value) await loadCall(select.value);
+}
+
+async function loadCall(orderId) {
+  current = orderId;
+  const box = document.getElementById("agent");
+  try {
+    const data = await api(`/api/call/${encodeURIComponent(orderId)}`);
+    const o = data.order;
+    document.getElementById("summary").innerHTML = `
+      <div><b>${esc(o.first_name)}</b> <span class="muted">${esc(o.phone)} · ${o.language === "hi" ? "हिंदी" : "EN"}</span></div>
+      <div class="muted" style="margin-top:6px">${esc(o.items)} · ${rupees(o.amount)} COD</div>
+      <div style="margin-top:6px"><b>Risk ${esc(o.risk_score)}:</b> <span class="muted">${esc(o.risk_reasons.join("; ") || "no signals")}</span></div>`;
+    box.innerHTML = "";
+    const frame = document.createElement("iframe");
+    frame.src = data.embed_url;
+    frame.allow = "microphone";
+    frame.title = "Kipps.AI Hindi voice agent";
+    frame.style = "border:none;height:520px;width:300px;border-radius:24px;background:#fff";
+    box.appendChild(frame);
+    showStage(o.stage);
+  } catch (error) {
+    box.textContent = "The voice agent is not available: " + error.message;
+  }
+}
+
+function showStage(stage) {
+  document.getElementById("stage").innerHTML = pill(stage, STAGE_LABEL[stage] || stage);
+}
+
+async function poll() {
+  if (!current) return;
+  try {
+    const o = await api(`/api/orders/${encodeURIComponent(current)}`);
+    showStage(o.stage);
+  } catch (error) {
+    /* keep the last known stage */
+  }
+}
+
+select.addEventListener("change", () => loadCall(select.value));
+loadOrders();
+setInterval(poll, 2500);
+</script>
+</body>
+</html>

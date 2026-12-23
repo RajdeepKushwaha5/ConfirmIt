@@ -237,3 +237,39 @@ def test_activity_feed_lists_stage_changes_newest_first(client: TestClient) -> N
     assert [e["to"] for e in feed[:2]] == ["confirmed", "awaiting_confirmation"]
     assert feed[0]["order_id"] == order_id and feed[0]["channel"] == "buyer on WhatsApp"
     assert feed[1]["channel"] == "ConfirmIt"
+
+
+def test_voice_decision_with_last4_is_recorded_as_the_hindi_call(client: TestClient) -> None:
+    order_id = place(client)["order_id"]
+    response = client.post(f"/kipps/{TOKEN}/action?channel=voice",
+                           json={"order_id": order_id, "action": "confirm", "last4": "4459"})
+    assert response.json()["ok"] is True
+    feed = client.get("/api/activity").json()
+    assert feed[0]["to"] == "confirmed" and feed[0]["actor"] == "voice"
+    assert feed[0]["channel"] == "buyer on the Hindi call"
+
+
+def test_call_page_embeds_the_kipps_voice_agent_with_the_orders_details(
+    settings: Settings, kipps: RecordingKipps,
+) -> None:
+    app = create_app(settings.model_copy(update={"kipps_voice_agent_id": "voice-1"}), kipps=kipps, start_worker=False)
+    with TestClient(app) as c:
+        order_id = place(c)["order_id"]
+        body = c.get(f"/api/call/{order_id}").json()
+        url = body["embed_url"]
+        assert url.startswith("https://app.kipps.ai/iframe-voice-bot/voice-1/call?")
+        for part in (f"order_id={order_id}", "phone_number=%2B919876544459", "first_name=Priya", "order_amount=799"):
+            assert part in url
+        assert body["order"]["phone"].startswith("+91") and "*" in body["order"]["phone"]
+        assert c.get("/api/call/NOPE").status_code == 404
+        assert c.get("/call").status_code == 200
+
+
+def test_call_page_is_off_outside_demo_mode_or_without_a_voice_agent(
+    settings: Settings, kipps: RecordingKipps,
+) -> None:
+    for update in ({"demo_mode": False, "kipps_voice_agent_id": "voice-1"}, {"kipps_voice_agent_id": ""}):
+        app = create_app(settings.model_copy(update=update), kipps=kipps, start_worker=False)
+        with TestClient(app) as c:
+            order_id = place(c)["order_id"]
+            assert c.get(f"/api/call/{order_id}").status_code == 404

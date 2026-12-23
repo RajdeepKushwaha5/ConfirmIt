@@ -69,15 +69,17 @@ def verified_order(session: Session, order_id: str, phone: str | None, last4: st
 
 @router.post("/action", response_model=ActionOut)
 def customer_action(
-    token: str, body: ActionIn, session: SessionDep, settings: SettingsDep, phone: str = "",
+    token: str, body: ActionIn, session: SessionDep, settings: SettingsDep, phone: str = "", channel: str = "",
     x_buyer_phone: Annotated[str, Header()] = "",
 ) -> ActionOut:
+    """channel=voice marks a decision taken on the Hindi call (the voice agent's function URL sets it)."""
     require_callback_token(token, settings)
     data = body.model_dump(include={"address", "pincode", "date", "reason", "statement", "summary"})
     buyer = _known_phone(body.phone, phone, x_buyer_phone)
+    actor = "voice" if channel == "voice" else "customer"
     try:
         order = verified_order(session, body.order_id, buyer, body.last4)
-        result = apply_action(session, order, body.action, data, actor="customer")
+        result = apply_action(session, order, body.action, data, actor=actor)
     except NeedsProofError:
         return ActionOut(ok=False, order_id=body.order_id, stage="", reply=ASK_LAST4)
     except ActionError as exc:

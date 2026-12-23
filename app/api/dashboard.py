@@ -2,6 +2,7 @@
 
 import json
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -126,6 +127,27 @@ def simulate_customer(body: SimCustomerIn, session: SessionDep, settings: Settin
         return {"ok": False, "reply": str(exc), "stage": order.stage}
     session.commit()
     return {"ok": True, "reply": result.reply, "stage": result.stage}
+
+
+KIPPS_VOICE_IFRAME = "https://app.kipps.ai/iframe-voice-bot/{agent}/call?"
+
+
+@router.get("/call/{order_id}")
+def call_params(order_id: str, session: SessionDep, settings: SettingsDep) -> dict[str, object]:
+    """Demo only: the Kipps voice agent's web embed for one order. In production Campaign C places a phone call
+    with the same agent; the browser call needs no calling number. Values fill the agent's {{placeholders}}."""
+    if not settings.demo_mode or not settings.kipps_voice_agent_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    order = session.scalar(select(Order).where(Order.order_id == order_id))
+    if order is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "order not found")
+    params = {
+        "caller_id": f"confirmit-{order.order_id}", "phone_number": order.phone, "caller_name": order.first_name,
+        "first_name": order.first_name, "order_id": order.order_id, "order_amount": str(order.amount),
+        "items_summary": order.items_summary, "address_short": order.address_short, "language": order.language,
+    }
+    url = KIPPS_VOICE_IFRAME.format(agent=settings.kipps_voice_agent_id) + urlencode(params)
+    return {"embed_url": url, "order": order_view(order)}
 
 
 @router.post("/demo/reset")

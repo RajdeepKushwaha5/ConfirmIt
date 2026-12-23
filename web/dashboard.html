@@ -203,6 +203,7 @@ async function loadDetail() {
     <div class="row" style="margin:12px 0">${tags}</div>
     <div><b>Why risk ${esc(d.risk_score)}:</b> <span class="muted">${esc(d.risk_reasons.join("; ") || "no signals")}</span></div>
     ${d.handoff_summary ? `<div class="banner" style="margin-top:12px"><b>Handoff summary:</b> ${esc(d.handoff_summary)}</div>` : ""}
+    ${d.stage === "awaiting_confirmation" ? `<div class="row" style="margin-top:12px"><a class="btn" href="/call?order=${encodeURIComponent(d.order_id)}">Hindi confirmation call (Kipps voice agent) →</a></div>` : ""}
     <div class="banner" style="margin-top:12px">Demo only: simulate the buyer's WhatsApp tap.
       <div class="row" style="margin-top:8px">${SIM.map(([a, l]) => `<button class="ghost" data-act="${a}">${esc(l)}</button>`).join("")}</div>
       <div id="simout" style="margin-top:8px">${esc(lastSim)}</div></div>
